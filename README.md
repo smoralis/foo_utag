@@ -264,6 +264,7 @@ The options are on two tabs of **Preferences → Tools → Utag Input**: **Gener
 - **Local files**
   - **Write local file references as paths relative to the .utag file when creating utag files**: disabled by default. See *Relative file references*.
 
+Each tab scrolls when the preferences window is too short to show everything, and stretches to the available width.
 
 ## Stream handoff preference
 
@@ -304,7 +305,7 @@ A station's artwork is a **sidecar image** beside its `.utag` file: same folder,
 - **Drop an image file** (for example from Explorer) on the window.
 - **Drop an image URL or an image dragged from a web page**; it is downloaded in the background (http and https).
 - **Browse...** to pick a file.
-- **Get favicon** downloads each station's own `favicon` URL right now, whatever the preference says.
+- **Get favicon** downloads each station's own `favicon` URL right now, whatever the preference says. The `favicon` key name is matched without regard to case (`Favicon`, `FAVICON`), but its value must be an http or https URL.
 - **Open homepage** opens the station's `homepage` tag in your browser (http and https addresses only; enabled when exactly one station is selected and it has one). Handy for finding a logo to drop back into the window.																																																						   
 - **Remove** deletes the logo image (also available as **Remove station logo** in the context menu, which asks first).
 

@@ -86,6 +86,8 @@ std::string country_code_to_flag(const std::string& countryCode);
 // (used when saving tags, so the flag always follows the country code).
 void add_country_flag(json& station, bool overwrite = false);
 double json_duration_to_seconds(const json& value);
+// Key lookup that prefers an exact match and otherwise ignores case; null if absent.
+const json* find_key_nocase(const json& object, const std::string& key);
 bool is_local_file_reference(const std::string& url);
 bool reference_is_utag(const std::string& ref);
 // Relative "@" references: resolved against the folder of the .utag file.

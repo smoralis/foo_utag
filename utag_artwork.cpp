@@ -105,9 +105,10 @@ namespace
 
     std::string json_string_field(const json& station, const char* key)
     {
-        const auto it = station.find(key);
-        if (it != station.end() && it->is_string())
-            return it->get<std::string>();
+        // Case-insensitive, so "Favicon" and "FAVICON" work too.
+        const json* value = find_key_nocase(station, key);
+        if (value && value->is_string())
+            return value->get<std::string>();
         return {};
     }
 

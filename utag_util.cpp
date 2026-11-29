@@ -319,6 +319,38 @@ bool is_local_file_reference(const std::string& url)
     return false;
 }
 
+const json* find_key_nocase(const json& object, const std::string& key)
+{
+    if (!object.is_object())
+        return nullptr;
+
+    const auto exact = object.find(key);
+    if (exact != object.end())
+        return &*exact;
+
+    for (auto it = object.begin(); it != object.end(); ++it)
+    {
+        const std::string& name = it.key();
+        if (name.size() != key.size())
+            continue;
+
+        bool same = true;
+        for (size_t i = 0; i < name.size() && same; ++i)
+        {
+            const unsigned char a = static_cast<unsigned char>(name[i]);
+            const unsigned char b = static_cast<unsigned char>(key[i]);
+            same = (a < 128 && b < 128)
+                ? std::tolower(a) == std::tolower(b)
+                : a == b;
+        }
+
+        if (same)
+            return &*it;
+    }
+
+    return nullptr;
+}
+
 // -----------------------------------------------------------------------------
 // Relative local file references
 // -----------------------------------------------------------------------------

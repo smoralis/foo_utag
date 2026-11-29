@@ -201,11 +201,11 @@ void schedule_favicon_download_for_playback(
     if (!favicon_download_enabled())
         return;
 
-    const auto it = station.find("favicon");
-    if (it == station.end() || !it->is_string())
+    const json* faviconValue = find_key_nocase(station, "favicon");
+    if (!faviconValue || !faviconValue->is_string())
         return;
 
-    const std::string url = it->get<std::string>();
+    const std::string url = faviconValue->get<std::string>();
     if (url.rfind("http://", 0) != 0 && url.rfind("https://", 0) != 0)
         return;
 
