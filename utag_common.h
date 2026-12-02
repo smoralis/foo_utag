@@ -54,6 +54,7 @@ extern cfg_string g_cfg_tunein_username;
 extern cfg_string g_cfg_playlist_radiobrowser;
 extern cfg_string g_cfg_playlist_tunein;
 extern cfg_string g_cfg_playlist_icecast;
+extern cfg_string g_cfg_playlist_rcast;
 
 bool handoff_enabled();
 bool favicon_download_enabled();

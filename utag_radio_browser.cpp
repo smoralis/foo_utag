@@ -1174,6 +1174,21 @@ namespace
         if (bitrate != station.end() && bitrate->is_number() && bitrate->get<double>() > 0)
             entry["bitrate"] = std::to_string(static_cast<long long>(bitrate->get<double>()));
 
+        // RCAST station pages provide additional metadata beyond the common
+        // Radio Browser schema. Preserve only this provider's known fields so
+        // they reach the .utag JSON instead of being discarded by this mapper.
+        if (json_text(station, "source") == "RCAST")
+        {
+            for (const char* key : { "genre", "description", "server_type", "listeners",
+                "sample_rate", "audio_channels", "stream_source", "directory_url", "source" })
+            {
+                const auto value = station.find(key);
+                if (value != station.end() && !value->is_null() &&
+                    !(value->is_string() && trim_text(value->get<std::string>()).empty()))
+                    entry[key] = *value;
+            }
+        }
+
         add_country_flag(entry); // countrycode -> countryflag (emoji)
 
         return entry;
@@ -1193,11 +1208,12 @@ namespace
         // `source` names the service the stations came from (used in the
         // window titles and the results log), e.g. "Icecast Directory".
         radio_import_task(std::string source, std::string description,
-            std::vector<json> stations, std::wstring parentFolder, bool browseWindow)
+            std::vector<json> stations, std::wstring parentFolder, bool browseWindow,
+            bool searchAllPlaylist)
             : m_preset(true), m_source(std::move(source)),
             m_description(std::move(description)),
             m_presetStations(std::move(stations)), m_parent(std::move(parentFolder)),
-            m_browseWindow(browseWindow) {
+            m_browseWindow(browseWindow), m_searchAllPlaylist(searchAllPlaylist) {
         }
 
         void run(threaded_process_status& status, abort_callback& abort) override
@@ -1252,9 +1268,13 @@ namespace
             // Browse windows append to the service's playlist (set in
             // preferences); the "Import from..." commands create a new playlist
             // named like the search folder (search term and date).
-            const std::string playlistNote = m_browseWindow
+            const std::string playlistNote = m_searchAllPlaylist
+                ? add_to_service_playlist(utag_service::search_all, m_createdPaths, owner)
+                : m_browseWindow
                 ? add_to_service_playlist(
-                    m_source == "Icecast Directory" ? utag_service::icecast : utag_service::radio_browser,
+                    m_source == "Icecast Directory" ? utag_service::icecast :
+                    m_source == "RCAST Directory" ? utag_service::rcast :
+                    utag_service::radio_browser,
                     m_createdPaths, owner)
                 : add_to_new_folder_playlist(m_folder, m_createdPaths, owner);
 
@@ -1433,6 +1453,7 @@ namespace
         bool m_preset = false;                  // stations given, no search
         std::string m_source = "Radio Browser"; // service the stations come from
         bool m_browseWindow = false; // true: service playlist; false: new playlist per import
+        bool m_searchAllPlaylist = false; // true: the "Search all" playlist (overrides the above)
         std::string m_description;              // folder name for a preset import
         std::vector<json> m_presetStations;
         std::wstring m_parent;
@@ -1499,11 +1520,11 @@ bool radio_pick_language(HWND owner, std::string& selected)
 
 void radio_start_import_stations(const std::string& source,
     const std::string& description, std::vector<json> stations,
-    const std::wstring& parentFolder, bool browseWindow)
+    const std::wstring& parentFolder, bool browseWindow, bool searchAllPlaylist)
 {
     service_ptr_t<threaded_process_callback> task =
         new service_impl_t<radio_import_task>(source, description, std::move(stations),
-            parentFolder, browseWindow);
+            parentFolder, browseWindow, searchAllPlaylist);
 
     const std::string title = "Importing stations from " + source + "...";
     threaded_process::g_run_modeless(

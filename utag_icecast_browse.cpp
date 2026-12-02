@@ -544,6 +544,64 @@ namespace
     }
 }
 
+bool icecast_search_directory(HWND parent, const std::string& query,
+    std::vector<icecast_hit>& hits, std::string& error)
+{
+    hits.clear();
+
+    std::vector<ice_station> stations;
+    bool fromCache = false;
+    if (!get_directory(parent, "Loading Icecast directory...", false,
+        stations, error, fromCache))
+        return false;
+
+    // Every word must appear somewhere in the station's text.
+    std::vector<std::string> words;
+    {
+        const std::string lowered = lowercase_ascii(query);
+        size_t pos = 0;
+        while (pos < lowered.size())
+        {
+            const size_t start = lowered.find_first_not_of(" \t\r\n", pos);
+            if (start == std::string::npos)
+                break;
+            size_t end = lowered.find_first_of(" \t\r\n", start);
+            if (end == std::string::npos)
+                end = lowered.size();
+            words.push_back(lowered.substr(start, end - start));
+            pos = end;
+        }
+    }
+
+    for (const ice_station& s : stations)
+    {
+        const std::string haystack = lowercase_ascii(
+            s.name + " " + s.genre + " " + s.codec + " " + s.description + " " + s.current_song);
+
+        bool all = true;
+        for (const std::string& word : words)
+        {
+            if (haystack.find(word) == std::string::npos)
+            {
+                all = false;
+                break;
+            }
+        }
+        if (!all)
+            continue;
+
+        icecast_hit hit;
+        hit.name = s.name;
+        hit.genre = s.genre;
+        hit.codec = s.codec;
+        hit.bitrate = s.bitrate;
+        hit.station = s.as_json;
+        hits.push_back(std::move(hit));
+    }
+
+    return true;
+}
+
 void utag_open_icecast_browse(HWND owner)
 {
     open_icecast_browser(owner);

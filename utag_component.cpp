@@ -2,7 +2,7 @@
 
 DECLARE_COMPONENT_VERSION(
     "utag Input",
-    "1.0.16",
+    "1.0.17",
     "Adds internet radio streams and other remote URLs to the Media Library.\n"
     "\n"
     "Each .utag file is a small JSON stub that stores a stream URL (\"@\") together\n"
@@ -33,6 +33,7 @@ DECLARE_COMPONENT_VERSION(
     "- File > Import stations from TuneIn... (search by station, artist or song)\n"
     "- File > Browse TuneIn... (categories, genres, location, language, your presets,\n"
     "  search, recommendations by artists and for the playing station)\n"
+    "- File > Search all directories... (Radio Browser, TuneIn, Icecast and RCAST in one list)\n"
     "- Imports run in the background into a new sub folder of the default folder;\n"
     "  errors are always reported\n"
     "- Import from... commands put the new files in a new playlist named like the\n"

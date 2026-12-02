@@ -17,9 +17,11 @@ The `.utag` file stores the stream URL and metadata. foobar2000 can scan and tag
 - **Browse Radio Browser:** **File → Utag Input → Browse Radio Browser...** lists the top stations, or the stations for a tag, country, language or codec you pick, or a name search. Choose the stations you want and import them.
 - **Import from Icecast:** **File → Utag Input → Import stations from Icecast...** lets you filter the directory by station metadata and choose a maximum number of matching stations to import.
 - **Browse Icecast Directory:** **File → Utag Input → Browse Icecast Directory...** downloads the public Icecast Yellow Pages XML export (once per session; **Refresh** reloads it) and creates `.utag` files for the stations you select. A search box at the top of the window filters the list as you type (station name, genre, codec, description or current song). The downloaded directory is not saved by the component.
+- **Browse RCAST Directory:** **File → Utag Input → Browse RCAST Directory...** lets you browse the RCAST directory and search its server-side results. Search automatically follows all result pages for the query, so you do not have to navigate pages manually. When importing selected stations, the component fetches each station page for its available logo, website, description, genre and audio/stream details. Current-song information is deliberately not saved. The window opens empty: nothing is downloaded until you search (type text and press Enter or **Search all**) or press **Browse all**.
 - **Import from TuneIn:** **File → Utag Input → Import stations from TuneIn...** searches TuneIn by station name, artist or song and creates one `.utag` file per station found.
 - **Browse TuneIn:** **File → Utag Input → Browse TuneIn...** walks TuneIn's categories, genres, locations and languages, your presets, searches and recommendations (for a list of artists, or for the playing station). Choose the stations you want and import them.
-- **Playlists for the browse windows:** the three browse windows (Radio Browser, TuneIn, Icecast) append the stations you import to one playlist per service, `RadioBrowser`, `Tunein` and `Icecast` by default (names are set in the preferences). The playlist is created when missing and becomes the active one, and the first appended item gets the focus. The **Import stations from...** commands instead create a new playlist named like the search folder (search term and date).
+- **Search all directories:** **File → Utag Input → Search all directories...** searches Radio Browser, TuneIn, the Icecast directory and RCAST with one search box and lists every match together, so you can pick from all of them. See *Searching all directories*.
+- **Playlists for the browse windows:** the browse windows (Radio Browser, TuneIn and Icecast) append the stations you import to one playlist per service, `RadioBrowser`, `Tunein` and `Icecast` by default (names are set in the preferences). RCAST imports create a new playlist named after the output folder. The playlist is created when missing and becomes the active one, and the first appended item gets the focus. The **Import stations from...** commands instead create a new playlist named like the search folder (search term and date).
 - **Country flag:** whenever a `.utag` is created or tagged and it has a `countrycode` field (for example `GR`), a `countryflag` field with the matching flag emoji (for example 🇬🇷) is added. The flag is also refreshed whenever the tags are saved (for example after editing `countrycode` in Properties), so it always follows the code; an invalid or empty code leaves the flag as it is. When a file is created, an existing non-empty `countryflag` is kept. This applies to Radio Browser and Icecast imports, TuneIn imports, Add internet radio url and create utag, Create utag files and Search Radio Browser and tag.																																																																																																																																																													  
 - **Results window:** every created or skipped entry lists the stream URL (`@`) and the output path; errors list the source URL and the reason. The window can be switched off in the preferences (errors are still shown).
 - **Preferences page:** **Preferences → Tools → Utag Input** has the stream handoff, favicon download, default folder, console message, results window, Radio Browser lookup, TuneIn details and browse-window playlist options.
@@ -155,32 +157,56 @@ TuneIn is read through its unofficial OPML web service, which may change or stop
 - **File → Utag Input → Import stations from Icecast...** asks for search terms (matched against station name, genre, codec, description and current song) and a maximum number of stations (1 to 5000, default 100), then imports the matches into a new sub folder of the default folder. The files go into a new playlist named like that folder.
 - **File → Utag Input → Browse Icecast Directory...** loads the directory once per session and keeps it in memory. Type in the search box at the top to filter the list live; **Enter** moves to the list and **Esc** clears the box. **Refresh** downloads the directory again and keeps the text in the box. Select one or more stations and press **Import selected** (or double-click one). The created files are appended to the `Icecast` playlist (see **Preferences**), which becomes the active playlist with the first appended item focused.
 
+## Searching all directories
+
+**File → Utag Input → Search all directories...** opens a window that searches several directories at once:
+
+1. Type a station name, genre or keyword and press **Enter** (or **Search**). Untick a directory to leave it out.
+2. The matches from every ticked directory appear in one list, sorted by station name. Each row starts with its source: `[Radio Browser]`, `[TuneIn]`, `[Icecast]` or `[RCAST]`, followed by the codec and bitrate and the country where the directory provides them.
+3. Select the stations you want (Ctrl and Shift work; **Select all** selects the whole list) and press **Import selected**, or double-click a row, or press Enter in the list.
+
+Details:
+
+- **Radio Browser** is searched by station name. **TuneIn** is searched for stations only. **Icecast** matches every word of your text against the station name, genre, codec, description and current song; the Icecast directory is downloaded the first time (a progress window may appear) and kept for the rest of the foobar2000 session. **RCAST** uses the same server-side search as its browse window and follows every result page, so a very common word can take a while; the progress window has an **Abort** button.
+- A stream that two directories both list appears once, with the Radio Browser entry preferred. TuneIn results are not compared with the others, because TuneIn gives no direct stream URL until import.
+- If one directory fails (for example TuneIn is unreachable), the others still show their results and the status line names the one that failed.
+- Importing uses the same code as each directory's own browse window: the stations go to the default folder, into one sub folder per directory named like `Radio Browser - Search: jazz`. Every imported station, whichever directory it came from, is appended to one playlist named `Search all` (created when missing, and made the active playlist), instead of the per-directory playlists. RCAST stations first have their station pages read for details (a progress window with **Abort**). Importing from several directories starts one background import per directory, so the stations are appended group by group as each import finishes.
+- A list shows at most 32767 stations (the Windows list box limit). Very short searches can match far more than that; add a word to narrow them.
+
 ## Tags written by each provider
 
 A tag is written only when the provider supplies a non-empty value.
 
-| Tag | Radio Browser | Icecast Directory | TuneIn | TuneIn with details option |
-|---|---|---|---|---|
-| `@` (stream URL) | ✓ | ✓ | ✓ | ✓ |
-| `name` | ✓ | ✓ | ✓ | ✓ |
-| `title` (same as `name`) | ✓ | ✓ | ✓ | ✓ |
-| `genre` | ✓ (from its comma-separated tags, multi-value) | ✓ (from its genre field) | – | ✓ |
-| `country` | ✓ | – | – | – |
-| `countrycode` | ✓ | – | – | – |
-| `countryflag` (added from `countrycode`) | ✓ | – | – | – |
-| `language` | ✓ | – | – | – |
-| `codec` | ✓ | ✓ | ✓ | ✓ |
-| `bitrate` | ✓ | ✓ | ✓ | ✓ |
-| `homepage` | ✓ | ✓ | – | – |
-| `favicon` (logo URL) | ✓ | – | ✓ | ✓ |
-| `stationuuid` | ✓ | – | – | – |
-| `stream_tunein_id` | – | – | ✓ | ✓ |
-| `location` | – | – | – | ✓ |
-| `description` | – | – | – | ✓ |
-| `tunein_url` | – | – | – | ✓ |
-| `country_region_id` | – | – | – | ✓ |
+| Tag | Radio Browser | Icecast Directory | TuneIn | TuneIn with details option | RCAST |
+|---|---|---|---|---|---|
+| `@` (stream URL) | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `name` | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `title` (same as `name`) | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `genre` | ✓ (from its comma-separated tags, multi-value) | ✓ (from its genre field) | – | ✓ | ✓ (station page) |
+| `country` | ✓ | – | – | – | – |
+| `countrycode` | ✓ | – | – | – | – |
+| `countryflag` (added from `countrycode`) | ✓ | – | – | – | – |
+| `language` | ✓ | – | – | – | – |
+| `codec` | ✓ | ✓ | ✓ | ✓ | ✓ (audio format) |
+| `bitrate` | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `homepage` | ✓ | ✓ | – | – | ✓ (station website, if supplied) |
+| `favicon` (logo URL) | ✓ | – | ✓ | ✓ | ✓ (station logo, if supplied) |
+| `stationuuid` | ✓ | – | – | – | – |
+| `stream_tunein_id` | – | – | ✓ | ✓ | – |
+| `location` | – | – | – | ✓ | – |
+| `description` | – | – | – | ✓ | ✓ (page description, if supplied) |
+| `tunein_url` | – | – | – | ✓ | – |
+| `country_region_id` | – | – | – | ✓ | – |
+| `server_type` | – | – | – | – | ✓ |
+| `listeners` | – | – | – | – | ✓ (at import time) |
+| `sample_rate` | – | – | – | – | ✓ (if supplied) |
+| `audio_channels` | – | – | – | – | ✓ (if supplied) |
+| `stream_source` | – | – | – | – | ✓ (the page's "Audio source" as shown, such as `live4.rcast.net:8176/stream`; the `stream.rcast.net` proxy is never used) |
+| `directory_url` | – | – | – | – | ✓ |
+| `source` | – | – | – | – | ✓ (`RCAST`) |
 
 - **Icecast Directory:** the directory also has a description and a current song for each station. They are used by the search filter but are not written to the file. The Icecast import uses the same writer as Radio Browser, which is why the tag names match.
+- **RCAST:** selected station pages are fetched at import time. The importer saves fields that are present on the page; it does not save the now-playing track, or infer country/language when those values are not provided.
 - **TuneIn:** TuneIn gives no country code, so its files never get a `countryflag`. The last column needs **Look up station details when importing from TuneIn** in the preferences (off by default).
 - **Radio Browser column:** it also describes **Search Radio Browser and tag**, **Add internet radio url and create utag** with the Radio Browser lookup ticked, and **Create utag files** from a playlist when the lookup finds the station.
 - **Without a lookup:** **Add internet radio url and create utag** writes only `@`, `name` and `title`, and **Create utag files** uses the playlist track's own tags.
@@ -424,6 +450,8 @@ The source is split into several files, all of which belong to the component:
 - `utag_add_station.cpp`: add a station by URL
 - `utag_radio_browser.cpp`, `utag_radio_browse.cpp`: Radio Browser import, browse and lookup by URL
 - `utag_icecast_browse.cpp`: Icecast Directory import and browse
+- `utag_rcast_browse.cpp`: RCAST Directory browsing, page navigation, station-name filtering and listen-stream import
+- `utag_search_all.cpp`: the combined search window (Radio Browser, TuneIn, Icecast and RCAST together)
 - `utag_tunein.cpp`, `utag_tunein_api.cpp`, `utag_tunein_browser.cpp`: TuneIn import, API layer and browse
 - `utag_prefs.cpp`, `utag_config.cpp`: preferences page and saved settings
 - `utag_ui_util.cpp`, `utag_util.cpp`: shared dialog, folder, playlist and helper functions
@@ -440,3 +468,4 @@ https://gist.github.com/smoralis/562aba0d5d9740310d5f0a6044d6d3f8
 ## License
 
 MIT License
+

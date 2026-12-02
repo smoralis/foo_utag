@@ -37,10 +37,10 @@ std::string add_to_new_folder_playlist(const std::wstring& folder,
     const std::vector<std::string>& createdPaths, HWND owner);
 
 // Service playlists, used by the browse windows only (names are set in
-// preferences; defaults RadioBrowser, Tunein, Icecast). Appends `createdPaths` (the new .utag files) to the
+// preferences; defaults RadioBrowser, Tunein, Icecast and RCAST). Appends `createdPaths` (the new .utag files) to the
 // service's playlist, creating it when missing, and makes it active. Returns a
 // one-line note for the results log. Main thread only.
-enum class utag_service { radio_browser, tunein, icecast };
+enum class utag_service { radio_browser, tunein, icecast, rcast, search_all };
 const char* utag_default_playlist_name(utag_service service);
 std::string add_to_service_playlist(utag_service service,
     const std::vector<std::string>& createdPaths, HWND owner);
@@ -55,6 +55,48 @@ void utag_open_tunein_dialog(HWND owner);   // utag_tunein.cpp (search import)
 void utag_open_tunein_browser(HWND owner);  // utag_tunein_browser.cpp
 void utag_open_radio_browse(HWND owner);    // utag_radio_browse.cpp
 void utag_open_icecast_browse(HWND owner);  // utag_icecast_browse.cpp
+void utag_open_rcast_browse(HWND owner);    // utag_rcast_browse.cpp
+void utag_open_search_all(HWND owner);      // utag_search_all.cpp (all directories at once)
+
+// One Icecast directory station that matched a search (utag_icecast_browse.cpp).
+struct icecast_hit
+{
+    std::string name;
+    std::string genre;
+    std::string codec;
+    std::string bitrate;
+    json station; // .utag station object, as the Icecast importer builds it
+};
+
+// Searches the Icecast directory (downloaded once per session, then cached) for
+// stations whose name, genre, codec, description or current song contain every
+// word of `query`. Main thread only; may show a modal progress window. Returns
+// false with `error` empty when the user cancelled, or with `error` set on failure.
+bool icecast_search_directory(HWND parent, const std::string& query,
+    std::vector<icecast_hit>& hits, std::string& error);
+
+// One RCAST directory station that matched a search (utag_rcast_browse.cpp).
+struct rcast_hit
+{
+    std::string name;
+    json station; // basic directory data; rcast_import_stations adds the page details
+};
+
+// Searches the RCAST directory server-side and follows every result page.
+// `status` (optional) receives progress text. Safe to call from a worker thread.
+// Returns false with `error` set on failure; no matches is success with empty `hits`.
+// Throws exception_aborted when the user aborts.
+bool rcast_search_directory(const std::string& query, abort_callback& abort,
+    threaded_process_status* status, std::vector<rcast_hit>& hits, std::string& error);
+
+// Reads each station's RCAST page for its details (modal progress window), then
+// starts the background import into a new sub folder of `folder`, like the RCAST
+// browse window does. `searchAllPlaylist` true: the files are appended to the
+// "Search all" playlist instead of a new playlist. Main thread only. Returns
+// false if the user cancelled.
+bool rcast_import_stations(HWND parent, std::vector<json> stations,
+    const std::wstring& folder, const std::string& description,
+    bool searchAllPlaylist = false);
 // utag_artwork.cpp: modeless "Station logo" window (drop an image file or image
 // URL on it, or Browse). `utagPaths` are foobar2000 paths of .utag files.
 void utag_open_logo_dialog(HWND owner, const std::vector<std::string>& utagPaths);

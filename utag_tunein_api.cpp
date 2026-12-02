@@ -334,12 +334,14 @@ namespace
     public:
         // Import of an explicit list (browser window).
         tunein_import_task(std::string description,
-            std::vector<tunein_candidate> candidates, std::wstring parentFolder)
+            std::vector<tunein_candidate> candidates, std::wstring parentFolder,
+            bool searchAllPlaylist = false)
             : m_description(std::move(description)),
             m_candidates(std::move(candidates)),
             m_parent(std::move(parentFolder)),
             m_details(g_cfg_tunein_details) {
             m_browseWindow = true; // browser window: service playlist
+            m_searchAllPlaylist = searchAllPlaylist;
         }
 
         // Search first, then import the stations found (search window).
@@ -401,7 +403,9 @@ namespace
 
             // Browser window: append to the TuneIn playlist (set in preferences).
             // Search import: new playlist named like the search folder.
-            const std::string playlistNote = m_browseWindow
+            const std::string playlistNote = m_searchAllPlaylist
+                ? add_to_service_playlist(utag_service::search_all, m_createdPaths, owner)
+                : m_browseWindow
                 ? add_to_service_playlist(utag_service::tunein, m_createdPaths, owner)
                 : add_to_new_folder_playlist(m_folder, m_createdPaths, owner);
 
@@ -663,6 +667,7 @@ namespace
         std::vector<std::string> m_logEntries;
         std::vector<std::string> m_createdPaths; // for the playlist
         bool m_browseWindow = false;
+        bool m_searchAllPlaylist = false; // the "Search all" playlist (overrides the above)
         size_t m_loggedCount = 0;
         unsigned m_created = 0;
         unsigned m_skipped = 0;
@@ -769,10 +774,11 @@ void tunein_parse_genres(const json& body, std::vector<tunein_entry>& out)
 }
 
 void tunein_start_import(const std::string& description,
-    std::vector<tunein_candidate> candidates, const std::wstring& parentFolder)
+    std::vector<tunein_candidate> candidates, const std::wstring& parentFolder,
+    bool searchAllPlaylist)
 {
     run_import_task(new service_impl_t<tunein_import_task>(
-        description, std::move(candidates), parentFolder));
+        description, std::move(candidates), parentFolder, searchAllPlaylist));
 }
 
 void tunein_start_search_import(const tunein_search_request& request,

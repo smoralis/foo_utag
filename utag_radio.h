@@ -24,9 +24,12 @@ bool radio_pick_language(HWND owner, std::string& selected);
 // `browseWindow` true: the files are appended to the service's playlist from
 // preferences (browse windows). false: a new playlist named like the folder is
 // created (the "Import from..." commands).
+// `searchAllPlaylist` true (the Search all window): the files go to the "Search all"
+// playlist whichever service they come from; it overrides `browseWindow`.
 void radio_start_import_stations(const std::string& source,
     const std::string& description, std::vector<json> stations,
-    const std::wstring& parentFolder, bool browseWindow);
+    const std::wstring& parentFolder, bool browseWindow,
+    bool searchAllPlaylist = false);
 
 // Looks a stream URL up in Radio Browser (/json/stations/byurl) and returns a
 // .utag station object for it ("@" is `url`, other fields from the directory).

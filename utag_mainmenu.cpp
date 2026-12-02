@@ -4,6 +4,7 @@
 // is built against an older copy of utag_ui.h.
 void utag_open_icecast_browse(HWND owner);
 void utag_import_from_icecast(HWND owner);
+void utag_open_rcast_browse(HWND owner);
 
 // Put all foo_utag commands under a dedicated File > Utag submenu.
 // {B7A9E1C2-6D34-4F80-9A21-5C8D3E7F1042}
@@ -43,10 +44,19 @@ static const GUID g_browse_icecast_guid =
 static const GUID g_import_icecast_guid =
 { 0xe9a5d27b, 0x4f31, 0x4d6e, { 0x8a, 0x1c, 0x27, 0xa6, 0xb9, 0xd5, 0x31, 0x40 } };
 
+
+// {B3F20D7A-5C61-4E98-9A07-1D4E8C2F6A35}
+static const GUID g_search_all_guid =
+{ 0xb3f20d7a, 0x5c61, 0x4e98, { 0x9a, 0x07, 0x1d, 0x4e, 0x8c, 0x2f, 0x6a, 0x35 } };
+
+// {2F64B1C8-9D31-4A72-8C45-6E1B7D903A11}
+static const GUID g_browse_rcast_guid =
+{ 0x2f64b1c8, 0x9d31, 0x4a72, { 0x8c, 0x45, 0x6e, 0x1b, 0x7d, 0x90, 0x3a, 0x11 } };
+
 class add_url_utag_mainmenu : public mainmenu_commands
 {
 public:
-    enum { cmd_add_url = 0, cmd_import_radio_browser, cmd_browse_radio_browser, cmd_import_tunein, cmd_browse_tunein, cmd_import_icecast, cmd_browse_icecast, cmd_count };
+    enum { cmd_add_url = 0, cmd_import_radio_browser, cmd_browse_radio_browser, cmd_import_tunein, cmd_browse_tunein, cmd_import_icecast, cmd_browse_icecast, cmd_browse_rcast, cmd_search_all, cmd_count };
 
     t_uint32 get_command_count() override
     {
@@ -63,6 +73,8 @@ public:
         case cmd_browse_radio_browser: return g_browse_radio_browser_guid;
         case cmd_browse_icecast:       return g_browse_icecast_guid;
         case cmd_import_icecast:       return g_import_icecast_guid;
+        case cmd_browse_rcast:         return g_browse_rcast_guid;
+        case cmd_search_all:           return g_search_all_guid;
         default:                       return g_add_url_utag_guid;
         }
     }
@@ -81,6 +93,10 @@ public:
             out = "Browse Icecast Directory...";
         else if (index == cmd_import_icecast)
             out = "Import stations from Icecast...";
+        else if (index == cmd_browse_rcast)
+            out = "Browse RCAST Directory...";
+        else if (index == cmd_search_all)
+            out = "Search all directories...";
         else
             out = "Add internet radio url and create utag";
     }
@@ -99,6 +115,10 @@ public:
             out = "Browse the public Icecast stream directory, search station metadata and create .utag files for selected streams.";
         else if (index == cmd_import_icecast)
             out = "Filter the Icecast directory and import up to a chosen number of matching stations as .utag files.";
+        else if (index == cmd_browse_rcast)
+            out = "Browse and search the RCAST station directory, enrich selected stations with available metadata, and create .utag files.";
+        else if (index == cmd_search_all)
+            out = "Search Radio Browser, TuneIn, the Icecast directory and RCAST at once, choose from the combined results and create .utag files.";
         else
             out = "Enter a stream URL and create a .utag file for it in the default utag folder.";
         return true;
@@ -151,6 +171,18 @@ public:
         if (index == cmd_import_icecast)
         {
             utag_import_from_icecast(owner);
+            return;
+        }
+
+        if (index == cmd_browse_rcast)
+        {
+            utag_open_rcast_browse(owner);
+            return;
+        }
+
+        if (index == cmd_search_all)
+        {
+            utag_open_search_all(owner);
             return;
         }
 

@@ -107,6 +107,12 @@ cfg_string g_cfg_playlist_radiobrowser(g_guid_cfg_playlist_radiobrowser, "RadioB
 cfg_string g_cfg_playlist_tunein(g_guid_cfg_playlist_tunein, "Tunein");
 cfg_string g_cfg_playlist_icecast(g_guid_cfg_playlist_icecast, "Icecast");
 
+// {A41C2F76-9B53-4D18-8E62-7C1A5F903B24}
+static const GUID g_guid_cfg_playlist_rcast =
+{ 0xa41c2f76, 0x9b53, 0x4d18, { 0x8e, 0x62, 0x7c, 0x1a, 0x5f, 0x90, 0x3b, 0x24 } };
+
+cfg_string g_cfg_playlist_rcast(g_guid_cfg_playlist_rcast, "RCAST");
+
 // Move, copy and delete a station's logo image together with its .utag file
 // when foobar2000 (File Operations, Remove from disk) does that to the .utag.
 // {86953291-A2F5-4D4C-8603-AE4B4D121379}

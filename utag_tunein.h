@@ -64,7 +64,10 @@ void tunein_parse_entries(const json& body, std::vector<tunein_entry>& out);
 void tunein_parse_genres(const json& body, std::vector<tunein_entry>& out);
 
 // Background imports (modeless progress window, results popup, playlist).
+// `searchAllPlaylist` true: the new files go to the "Search all" playlist instead
+// of the TuneIn playlist.
 void tunein_start_import(const std::string& description,
-    std::vector<tunein_candidate> candidates, const std::wstring& parentFolder);
+    std::vector<tunein_candidate> candidates, const std::wstring& parentFolder,
+    bool searchAllPlaylist = false);
 void tunein_start_search_import(const tunein_search_request& request,
     const std::wstring& parentFolder);

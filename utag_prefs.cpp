@@ -26,6 +26,7 @@ namespace
     constexpr int kPrefLogoFileOps = 2012;
     constexpr int kPrefRelativeRefs = 2013;
     constexpr int kPrefTabs = 2014;
+    constexpr int kPrefPlRcast = 2015;
 
     // {85C77DE3-3774-474F-A8EA-87564A3BBDE9}
     static const GUID g_guid_prefs_page =
@@ -113,7 +114,7 @@ namespace
 
             // Playlists
             t.item(kButton, kGroup,
-                0, 208, 280, 58, 0xFFFF,
+                0, 208, 280, 74, 0xFFFF,
                 L"Playlists for the browse windows");
 
             t.item(kStatic, SS_LEFT,
@@ -137,12 +138,19 @@ namespace
                 ES_AUTOHSCROLL | WS_BORDER | WS_TABSTOP,
                 74, 250, 198, 11, kPrefPlIcecast, L"");
 
+            t.item(kStatic, SS_LEFT,
+                8, 268, 62, 15, 0xFFFF, L"RCAST:");
+
+            t.item(kEdit,
+                ES_AUTOHSCROLL | WS_BORDER | WS_TABSTOP,
+                74, 266, 198, 11, kPrefPlRcast, L"");
+
             // Station logos
             t.item(kButton, kGroup,
-                0, 271, 280, 37, 0xFFFF, L"Station logos");
+                0, 287, 280, 37, 0xFFFF, L"Station logos");
 
             t.item(kButton, kCheck,
-                8, 283, 264, 24, kPrefLogoFileOps,
+                8, 299, 264, 24, kPrefLogoFileOps,
                 L"Move, copy and delete the logo image together with its "
                 L".utag file when foobar2000 moves, copies or deletes it");
 
@@ -219,6 +227,9 @@ namespace
             g_cfg_playlist_icecast.set_string(
                 playlist_utf8(kPrefPlIcecast).c_str());
 
+            g_cfg_playlist_rcast.set_string(
+                playlist_utf8(kPrefPlRcast).c_str());
+
             g_cfg_default_dir.set_string(folder_utf8().c_str());
 
             m_callback->on_state_changed();
@@ -238,6 +249,7 @@ namespace
             SetDlgItemTextW(m_hwnd, kPrefPlRadioBrowser, L"RadioBrowser");
             SetDlgItemTextW(m_hwnd, kPrefPlTunein, L"Tunein");
             SetDlgItemTextW(m_hwnd, kPrefPlIcecast, L"Icecast");
+            SetDlgItemTextW(m_hwnd, kPrefPlRcast, L"RCAST");
             SetDlgItemTextW(m_hwnd, kPrefFolder, L"");
 
             m_callback->on_state_changed();
@@ -288,6 +300,8 @@ namespace
                 std::string(g_cfg_playlist_tunein.get_ptr()) ||
                 playlist_utf8(kPrefPlIcecast) !=
                 std::string(g_cfg_playlist_icecast.get_ptr()) ||
+                playlist_utf8(kPrefPlRcast) !=
+                std::string(g_cfg_playlist_rcast.get_ptr()) ||
                 folder_utf8() !=
                 std::string(g_cfg_default_dir.get_ptr());
         }
@@ -318,6 +332,10 @@ namespace
                 SetDlgItemTextW(
                     m_hwnd, kPrefPlIcecast,
                     utf8_to_wide(g_cfg_playlist_icecast.get_ptr()).c_str());
+
+                SetDlgItemTextW(
+                    m_hwnd, kPrefPlRcast,
+                    utf8_to_wide(g_cfg_playlist_rcast.get_ptr()).c_str());
             }
             catch (...)
             {
@@ -337,6 +355,11 @@ namespace
                 m_hwnd, kPrefPlIcecast,
                 EM_SETCUEBANNER, FALSE,
                 reinterpret_cast<LPARAM>(L"Icecast"));
+
+            SendDlgItemMessageW(
+                m_hwnd, kPrefPlRcast,
+                EM_SETCUEBANNER, FALSE,
+                reinterpret_cast<LPARAM>(L"RCAST"));
 
             try
             {
@@ -997,6 +1020,7 @@ namespace
                 case kPrefPlRadioBrowser:
                 case kPrefPlTunein:
                 case kPrefPlIcecast:
+                case kPrefPlRcast:
                     if (HIWORD(wp) == EN_CHANGE)
                         self->m_callback->on_state_changed();
                     break;
