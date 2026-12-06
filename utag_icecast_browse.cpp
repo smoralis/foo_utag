@@ -1,7 +1,10 @@
 #include "utag_radio.h"
+#include "utag_theme.h"
+#include "utag_listview.h"
 
 #include <algorithm>
 #include <string>
+#include <thread>
 #include <vector>
 
 // Icecast Yellow Pages browser. The directory exposes a machine-readable XML
@@ -42,9 +45,8 @@ namespace
         std::vector<size_t> visible;
         std::string filter;
         bool fromCache = false; // list came from the session cache, not the network
+        utag_sort_state sort;   // column the table is sorted by (header click)
     };
-
-    HWND g_iceWnd = nullptr;
 
     // The parsed directory is kept for the rest of the foobar2000 session so the
     // browser and the import dialog do not download the whole XML every time.
@@ -225,6 +227,81 @@ namespace
         std::vector<ice_station> m_stations;
     };
 
+    // Delivers a directory downloaded in the background to the session cache. Runs on
+    // the main thread, where the cache lives.
+    class icecast_preload_done : public main_thread_callback
+    {
+    public:
+        explicit icecast_preload_done(std::vector<ice_station> stations)
+            : m_stations(std::move(stations)) {}
+
+        void callback_run() override
+        {
+            // A download the user started meanwhile (browser, Search) wins.
+            if (!g_iceCache.valid && !m_stations.empty())
+            {
+                g_iceCache.stations = std::move(m_stations);
+                g_iceCache.valid = true;
+            }
+        }
+
+    private:
+        std::vector<ice_station> m_stations;
+    };
+
+    // "Download the Icecast directory when foobar2000 starts" (preferences). The
+    // download and parsing run on a worker thread, quietly: no window, and nothing
+    // happens if it fails (the first search then downloads it as usual).
+    class icecast_preload_initquit : public initquit
+    {
+    public:
+        void on_init() override
+        {
+            if (!g_cfg_icecast_preload)
+                return;
+
+            m_thread = std::thread([this]
+                {
+                    try
+                    {
+                        // Let foobar2000 finish starting first.
+                        m_abort.sleep(3.0);
+
+                        std::string xml;
+                        std::string error;
+                        if (!fetch_icecast_xml(m_abort, xml, error))
+                            return;
+
+                        std::vector<ice_station> stations = parse_icecast_xml(xml);
+                        if (stations.empty() || m_abort.is_set())
+                            return;
+
+                        main_thread_callback::ptr done =
+                            new service_impl_t<icecast_preload_done>(std::move(stations));
+                        main_thread_callback_add(done);
+                    }
+                    catch (...)
+                    {
+                    }
+                });
+        }
+
+        void on_quit() override
+        {
+            // Stop the download and wait for the thread, so nothing runs in this DLL
+            // after it is unloaded.
+            m_abort.set();
+            if (m_thread.joinable())
+                m_thread.join();
+        }
+
+    private:
+        abort_callback_impl m_abort;
+        std::thread m_thread;
+    };
+
+    initquit_factory_t<icecast_preload_initquit> g_icecast_preload_initquit;
+
     // Returns the directory from the session cache, or downloads it (modal, with
     // an Abort button) and caches it. `force` skips the cache. Returns false when
     // cancelled (`error` empty) or on failure (`error` set).
@@ -242,7 +319,7 @@ namespace
         }
 
         service_ptr_t<icecast_load_task> task = new service_impl_t<icecast_load_task>();
-        const bool completed = threaded_process::g_run_modal(task,
+        const bool completed = utag_run_modal(task,
             threaded_process::flag_show_abort | threaded_process::flag_show_delayed,
             parent, progressTitle);
         if (!completed) return false;
@@ -266,11 +343,44 @@ namespace
         return trim(wide_to_utf8(buf));
     }
 
+    // The text of the last column. The Xiph directory export (yp.xml) has no
+    // description element, so that field is normally empty; the song now playing is
+    // the only free text it carries, and is shown instead.
+    const std::string& info_text(const ice_station& s)
+    {
+        return s.description.empty() ? s.current_song : s.description;
+    }
+
+    int compare_stations(const ice_station& a, const ice_station& b, int column)
+    {
+        switch (column)
+        {
+        case 0: return compare_names(a.name, b.name);
+        case 1: return compare_names(a.genre, b.genre);
+        case 2: return compare_names(a.codec, b.codec);
+        case 3: // bitrate as a number; unknown (0) first when ascending
+        {
+            const long x = std::atol(a.bitrate.c_str());
+            const long y = std::atol(b.bitrate.c_str());
+            return x < y ? -1 : (x > y ? 1 : 0);
+        }
+        case 4: return compare_names(info_text(a), info_text(b));
+        default: return 0;
+        }
+    }
+
+    // Puts the loaded stations in the order of the sort state (when one is set).
+    std::vector<size_t> sort_stations(ice_state& state)
+    {
+        return utag_sort_rows(state.all, state.sort,
+            [](const ice_station&) { return true; }, compare_stations);
+    }
+
     void render(HWND dlg, ice_state& state)
     {
         HWND list = GetDlgItem(dlg, kIdIceList);
         SendMessageW(list, WM_SETREDRAW, FALSE, 0);
-        SendMessageW(list, LB_RESETCONTENT, 0, 0);
+        utag_listview_clear(list);
         state.visible.clear();
 
         const std::string needle = lowercase_ascii(state.filter);
@@ -280,9 +390,11 @@ namespace
                 s.name + " " + s.genre + " " + s.codec + " " + s.description + " " + s.current_song);
             if (!needle.empty() && haystack.find(needle) == std::string::npos) continue;
             state.visible.push_back(i);
-            SendMessageW(list, LB_ADDSTRING, 0,
-                reinterpret_cast<LPARAM>(to_wide_safe(s.label).c_str()));
+            utag_listview_append(list, {
+                to_wide_safe(s.name), to_wide_safe(s.genre), to_wide_safe(s.codec),
+                to_wide_safe(s.bitrate), to_wide_safe(info_text(s)) });
         }
+        utag_listview_show_sort(list, state.sort);
         SendMessageW(list, WM_SETREDRAW, TRUE, 0);
         InvalidateRect(list, nullptr, TRUE);
         set_status(dlg, std::to_string(state.visible.size()) + " stations shown (" +
@@ -292,15 +404,7 @@ namespace
 
     std::vector<int> selected_indices(HWND dlg)
     {
-        HWND list = GetDlgItem(dlg, kIdIceList);
-        LRESULT count = SendMessageW(list, LB_GETSELCOUNT, 0, 0);
-        if (count == LB_ERR || count <= 0) return {};
-        std::vector<int> indices(static_cast<size_t>(count));
-        LRESULT got = SendMessageW(list, LB_GETSELITEMS, static_cast<WPARAM>(indices.size()),
-            reinterpret_cast<LPARAM>(indices.data()));
-        if (got == LB_ERR) return {};
-        indices.resize(static_cast<size_t>(got));
-        return indices;
+        return utag_listview_selected(GetDlgItem(dlg, kIdIceList));
     }
 
     void load_directory(HWND dlg, ice_state& state, bool force)
@@ -318,9 +422,48 @@ namespace
             return;
         }
         state.all = std::move(stations);
+        sort_stations(state); // keeps the order chosen with a header click
         state.fromCache = fromCache;
         state.filter = read_search_box(dlg);
         render(dlg, state);
+    }
+
+    // Header click: sort the stations by that column (again: reverse), keeping the
+    // selected stations selected.
+    void sort_by_column(HWND dlg, ice_state& state, int column)
+    {
+        const HWND list = GetDlgItem(dlg, kIdIceList);
+
+        if (column < 0 || column > 4 || state.all.empty())
+            return;
+
+        std::vector<char> wasSelected(state.all.size(), 0);
+
+        for (const int row : utag_listview_selected(list))
+        {
+            if (row >= 0 && static_cast<size_t>(row) < state.visible.size())
+                wasSelected[state.visible[static_cast<size_t>(row)]] = 1;
+        }
+
+        utag_sort_click(state.sort, column);
+        const std::vector<size_t> order = sort_stations(state);
+
+        std::vector<char> nowSelected(state.all.size(), 0);
+
+        for (size_t n = 0; n < order.size(); ++n)
+            nowSelected[n] = wasSelected[order[n]];
+
+        render(dlg, state);
+
+        std::vector<int> rows;
+
+        for (size_t row = 0; row < state.visible.size(); ++row)
+        {
+            if (nowSelected[state.visible[row]])
+                rows.push_back(static_cast<int>(row));
+        }
+
+        utag_listview_select(list, rows);
     }
 
     // Re-filters the list from the search box; only redraws when the text
@@ -361,9 +504,17 @@ namespace
             state = reinterpret_cast<ice_state*>(lp);
             SetWindowLongPtrW(dlg, DWLP_USER, lp);
             state->darkHooks.AddDialogWithControls(dlg);
-            modeless_dialog_manager::g_add(dlg);
+            {
+                // The result table: columns like the All tab, in the UI's colors and font.
+                static const utag_lv_column columns[] = {
+                    { L"Station", 170, false }, { L"Genre", 90, false }, { L"Codec", 60, false },
+                    { L"Bitrate", 50, true }, { L"Now playing", 130, false }
+                };
+                utag_listview_create(dlg, kIdIceList, 8, 37, 504, 153, columns, _countof(columns),
+                    g_cfg_icecast_columns.get_ptr());
+            }
             SendDlgItemMessageW(dlg, kIdIceSearch, EM_SETCUEBANNER, TRUE,
-                reinterpret_cast<LPARAM>(L"Search name, genre, codec, description or current song"));
+                reinterpret_cast<LPARAM>(L"Search name, genre, codec or current song"));
             SetFocus(GetDlgItem(dlg, kIdIceSearch));
             return FALSE;
 
@@ -385,7 +536,7 @@ namespace
                     return TRUE;
                 }
             }
-            if (LOWORD(wp) == IDCANCEL) { DestroyWindow(dlg); return TRUE; }
+            if (LOWORD(wp) == IDCANCEL) { utag_search_window_close(dlg); return TRUE; }
             if (LOWORD(wp) == kIdIceRefresh) { load_directory(dlg, *state, true); return TRUE; }
             if (LOWORD(wp) == kIdIceImport) { import_selected(dlg, *state); return TRUE; }
             if (LOWORD(wp) == IDOK || (LOWORD(wp) == kIdIceList && HIWORD(wp) == LBN_DBLCLK)) {
@@ -393,50 +544,62 @@ namespace
             }
             break;
 
-        case WM_CLOSE:
-            DestroyWindow(dlg);
-            return TRUE;
+        case WM_NOTIFY:
+        {
+            // Double-click on a row: the same as Import selected.
+            const NMHDR* notification = reinterpret_cast<const NMHDR*>(lp);
+            if (notification != nullptr && notification->idFrom == kIdIceList &&
+                notification->code == NM_DBLCLK)
+            {
+                SendMessageW(dlg, WM_COMMAND, MAKEWPARAM(IDOK, 0), 0);
+                return TRUE;
+            }
+            if (notification != nullptr && state != nullptr &&
+                notification->idFrom == kIdIceList && notification->code == LVN_COLUMNCLICK)
+            {
+                sort_by_column(dlg, *state, reinterpret_cast<const NMLISTVIEW*>(lp)->iSubItem);
+                return TRUE;
+            }
+            break;
+        }
+
+        case WM_DESTROY:
+        {
+            const std::string widths = utag_listview_widths_text(GetDlgItem(dlg, kIdIceList));
+            if (!widths.empty())
+                g_cfg_icecast_columns.set_string(widths.c_str());
+            break;
+        }
 
         case WM_NCDESTROY:
-            modeless_dialog_manager::g_remove(dlg);
             SetWindowLongPtrW(dlg, DWLP_USER, 0);
-            if (g_iceWnd == dlg) g_iceWnd = nullptr;
             delete state;
             break;
         }
         return FALSE;
     }
 
-    void open_icecast_browser(HWND owner)
+    // Creates the Icecast pane: a child dialog of the unified Search window. The
+    // directory is loaded straight away (this runs when the Icecast tab is first opened).
+    HWND create_icecast_pane(HWND parent)
     {
-        if (g_iceWnd && IsWindow(g_iceWnd)) {
-            ShowWindow(g_iceWnd, SW_RESTORE);
-            SetForegroundWindow(g_iceWnd);
-            return;
-        }
         constexpr WORD kButton = 0x0080, kEdit = 0x0081, kStatic = 0x0082, kListBox = 0x0083;
         dialog_template t;
-        t.begin(WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME | DS_CENTER,
-            0, 0, 430, 270, L"Browse Icecast Directory", L"Segoe UI", 8);
-        t.item(kStatic, SS_LEFT, 8, 6, 414, 12, kIdIceTitle, L"Icecast Directory");
+        t.begin(WS_CHILD | DS_CONTROL,
+            0, 0, kUtagPaneWidth, kUtagPaneHeight, L"", L"Segoe UI", 8);
+        t.item(kStatic, SS_LEFT, 8, 6, 504, 10, kIdIceTitle, L"Icecast Directory");
         t.item(kEdit, ES_AUTOHSCROLL | WS_BORDER | WS_TABSTOP,
-            8, 20, 414, 13, kIdIceSearch, L"");
-        t.item(kListBox, LBS_EXTENDEDSEL | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT |
-            WS_VSCROLL | WS_HSCROLL | WS_BORDER | WS_TABSTOP,
-            8, 37, 414, 190, kIdIceList, L"");
-        t.item(kStatic, SS_LEFT, 8, 230, 414, 12, kIdIceStatus, L"Loading...");
-        t.item(kButton, BS_PUSHBUTTON | WS_TABSTOP, 8, 248, 56, 14, kIdIceRefresh, L"Refresh");
-        t.item(kButton, BS_DEFPUSHBUTTON | WS_TABSTOP, 68, 248, 100, 14, kIdIceImport, L"Import selected");
-        t.item(kButton, BS_PUSHBUTTON | WS_TABSTOP, 372, 248, 50, 14, IDCANCEL, L"Close");
+            8, 20, 504, 13, kIdIceSearch, L"");
+        t.item(kStatic, SS_LEFT, 8, 194, 504, 10, kIdIceStatus, L"Loading...");
+        t.item(kButton, BS_PUSHBUTTON | WS_TABSTOP, 8, 212, 56, 14, kIdIceRefresh, L"Refresh");
+        t.item(kButton, BS_PUSHBUTTON | WS_TABSTOP, 68, 212, 100, 14, kIdIceImport, L"Import selected");
 
         auto* state = new ice_state;
-        HWND dlg = CreateDialogIndirectParamW(core_api::get_my_instance(), t.data(),
-            owner, icecast_proc, reinterpret_cast<LPARAM>(state));
-        if (!dlg) { delete state; return; }
-        g_iceWnd = dlg;
-        ShowWindow(dlg, SW_SHOW);
-        SetForegroundWindow(dlg);
+        const HWND dlg = CreateDialogIndirectParamW(core_api::get_my_instance(), t.data(),
+            parent, icecast_proc, reinterpret_cast<LPARAM>(state));
+        if (!dlg) { delete state; return nullptr; }
         load_directory(dlg, *state, false);
+        return dlg;
     }
 
     struct ice_import_prompt_state
@@ -451,7 +614,9 @@ namespace
         case WM_INITDIALOG:
             state = reinterpret_cast<ice_import_prompt_state*>(lp);
             SetWindowLongPtrW(dlg, DWLP_USER, lp);
+            utag_center_dialog(dlg);
             state->darkHooks.AddDialogWithControls(dlg);
+            utag_theme_apply_font_to_dialog(dlg, utag_get_theme()); // the UI's font
             modeless_dialog_manager::g_add(dlg);
             SetFocus(GetDlgItem(dlg, kIdIceImportQuery));
             return FALSE;
@@ -525,7 +690,7 @@ namespace
     {
         constexpr WORD kButton = 0x0080, kStatic = 0x0082, kEdit = 0x0081;
         dialog_template t;
-        t.begin(WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME | DS_CENTER,
+        t.begin(WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME,
             0, 0, 330, 112, L"Import stations from Icecast", L"Segoe UI", 8);
         t.item(kStatic, SS_LEFT, 8, 8, 100, 12, 0, L"Search terms:");
         t.item(kEdit, ES_AUTOHSCROLL | WS_BORDER | WS_TABSTOP, 8, 22, 314, 18,
@@ -602,9 +767,9 @@ bool icecast_search_directory(HWND parent, const std::string& query,
     return true;
 }
 
-void utag_open_icecast_browse(HWND owner)
+HWND utag_create_icecast_pane(HWND parent)
 {
-    open_icecast_browser(owner);
+    return create_icecast_pane(parent);
 }
 
 void utag_import_from_icecast(HWND owner)

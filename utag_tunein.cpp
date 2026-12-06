@@ -1,4 +1,5 @@
 #include "utag_tunein.h"
+#include "utag_theme.h"
 
 // -----------------------------------------------------------------------------
 // File > Import stations from TuneIn...
@@ -37,8 +38,10 @@ namespace
         {
             state = reinterpret_cast<tunein_prompt_state*>(lp);
             SetWindowLongPtrW(dlg, DWLP_USER, lp);
+            utag_center_dialog(dlg);
 
             state->darkHooks.AddDialogWithControls(dlg);
+            utag_theme_apply_font_to_dialog(dlg, utag_get_theme()); // the UI's font
             modeless_dialog_manager::g_add(dlg); // Tab / Enter / Esc keys
 
             CheckRadioButton(dlg, kIdTiStation, kIdTiSong, kIdTiStation);
@@ -142,7 +145,7 @@ namespace
         constexpr DWORD kEditStyle = ES_AUTOHSCROLL | WS_BORDER | WS_TABSTOP;
 
         dialog_template t;
-        t.begin(WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME | DS_CENTER,
+        t.begin(WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME,
             0, 0, 260, 124, L"Import stations from TuneIn", L"Segoe UI", 8);
 
         t.item(kStatic, SS_LEFT, 8, 12, 60, 10, 0xFFFF, L"Search for:");

@@ -24,9 +24,23 @@ namespace
     constexpr int kPrefPlTunein = 2010;
     constexpr int kPrefPlIcecast = 2011;
     constexpr int kPrefLogoFileOps = 2012;
+    constexpr int kPrefIcecastPreload = 2020;
     constexpr int kPrefRelativeRefs = 2013;
     constexpr int kPrefTabs = 2014;
     constexpr int kPrefPlRcast = 2015;
+    constexpr int kPrefTheme = 2016;
+    // Labels (they need ids so tab_of() can tell which page they are on).
+    constexpr int kPrefThemeLabel = 2030;
+    constexpr int kPrefFolderHint = 2031;
+    constexpr int kPrefPlLabelRb = 2032;
+    constexpr int kPrefPlLabelTi = 2033;
+    constexpr int kPrefPlLabelIce = 2034;
+    constexpr int kPrefPlLabelRc = 2035;
+    constexpr int kPrefPlSearchAll = 2017;
+    constexpr int kPrefPlLabelAll = 2036;
+    constexpr int kPrefImportDefined = 2018;
+    constexpr int kPrefPlNewUtags = 2019;
+    constexpr int kPrefPlLabelNew = 2037;
 
     // {85C77DE3-3774-474F-A8EA-87564A3BBDE9}
     static const GUID g_guid_prefs_page =
@@ -46,6 +60,7 @@ namespace
             constexpr WORD kButton = 0x0080;
             constexpr WORD kEdit = 0x0081;
             constexpr WORD kStatic = 0x0082;
+            constexpr WORD kCombo = 0x0085;
 
             constexpr DWORD kGroup = BS_GROUPBOX;
             // BS_NOTIFY: focus notifications, so tabbing to a control that is
@@ -58,12 +73,12 @@ namespace
             dialog_template t;
             t.begin(
                 WS_CHILD | DS_CONTROL | WS_VSCROLL,
-                0, 0, 280, 312,
+                0, 0, 280, 242,
                 L"", L"Segoe UI", 8);
 
             // The tab strip (runtime-created, see create_tabs) occupies the top
-            // 17 dialog units. Tab 1 "General" holds everything except the
-            // Messages and Local files groups, which are on tab 2.
+            // 17 dialog units. Pages: 1 "General", 2 "Playlists" (the Default
+            // folder and Playlists groups), 3 "Messages and files".
 
             // ---- Tab 1: General
             // Playback
@@ -80,81 +95,110 @@ namespace
                 L"Download the favicon image during playback "
                 L"(saved next to the .utag file)");
 
+            // Radio Browser and TuneIn
+            t.item(kButton, kGroup,
+                0, 77, 280, 72, 0xFFFF,
+                L"Radio Browser and TuneIn");
+
+            t.item(kButton, kCheck,
+                8, 89, 264, 25, kPrefCtxLookup,
+                L"Look each URL up in Radio Browser when creating utag "
+                L"files from playlist tracks (uses its station details)");
+
+            t.item(kButton, kCheck,
+                8, 117, 264, 27, kPrefTuneinDetails,
+                L"Look up station details (location, description, genre, "
+                L"region) when importing from TuneIn; one extra request "
+                L"per station");
+
+            // Station logos
+            t.item(kButton, kGroup,
+                0, 154, 280, 37, 0xFFFF, L"Station logos");
+
+            t.item(kButton, kCheck,
+                8, 166, 264, 24, kPrefLogoFileOps,
+                L"Move, copy and delete the logo image together with its "
+                L".utag file when foobar2000 moves, copies or deletes it");
+
+            // Icecast Directory
+            t.item(kButton, kGroup,
+                0, 196, 280, 38, 0xFFFF, L"Icecast Directory");
+
+            t.item(kButton, kCheck,
+                8, 208, 264, 24, kPrefIcecastPreload,
+                L"Download the Icecast directory in the background when "
+                L"foobar2000 starts, so Search finds Icecast stations at once");
+
+            // ---- Tab 2: Playlists
+            // (the group boxes are matched by their titles in tab_of())
             // Default folder
             t.item(kButton, kGroup,
-                0, 77, 280, 49, 0xFFFF, L"Default folder");
+                0, 17, 280, 49, 0xFFFF, L"Default folder");
 
             t.item(kStatic, SS_LEFT,
-                8, 89, 264, 15, 0xFFFF,
+                8, 29, 264, 15, kPrefFolderHint,
                 L"Used by \"Create utag files in default folder\". "
                 L"Leave empty to be asked when needed.");
 
             t.item(kEdit,
                 ES_AUTOHSCROLL | WS_BORDER | WS_TABSTOP,
-                8, 106, 198, 15, kPrefFolder, L"");
+                8, 46, 198, 15, kPrefFolder, L"");
 
             t.item(kButton, BS_PUSHBUTTON | BS_NOTIFY | WS_TABSTOP,
-                212, 104, 60, 19, kPrefBrowse, L"Browse...");
+                212, 44, 60, 19, kPrefBrowse, L"Browse...");
 
-            // Radio Browser and TuneIn
+            // Playlists (the edit boxes are 20 dialog units apart)
             t.item(kButton, kGroup,
-                0, 131, 280, 72, 0xFFFF,
-                L"Radio Browser and TuneIn");
+                0, 71, 280, 130, 0xFFFF,
+                L"Playlists");
+
+            t.item(kStatic, SS_LEFT,
+                8, 87, 62, 12, kPrefPlLabelRb, L"Radio Browser:");
+
+            t.item(kEdit,
+                ES_AUTOHSCROLL | WS_BORDER | WS_TABSTOP,
+                74, 85, 198, 12, kPrefPlRadioBrowser, L"");
+
+            t.item(kStatic, SS_LEFT,
+                8, 107, 62, 12, kPrefPlLabelTi, L"TuneIn:");
+
+            t.item(kEdit,
+                ES_AUTOHSCROLL | WS_BORDER | WS_TABSTOP,
+                74, 105, 198, 12, kPrefPlTunein, L"");
+
+            t.item(kStatic, SS_LEFT,
+                8, 127, 62, 12, kPrefPlLabelIce, L"Icecast:");
+
+            t.item(kEdit,
+                ES_AUTOHSCROLL | WS_BORDER | WS_TABSTOP,
+                74, 125, 198, 12, kPrefPlIcecast, L"");
+
+            t.item(kStatic, SS_LEFT,
+                8, 147, 62, 12, kPrefPlLabelRc, L"RCAST:");
+
+            t.item(kEdit,
+                ES_AUTOHSCROLL | WS_BORDER | WS_TABSTOP,
+                74, 145, 198, 12, kPrefPlRcast, L"");
+
+            t.item(kStatic, SS_LEFT,
+                8, 167, 62, 12, kPrefPlLabelAll, L"All tab:");
+
+            t.item(kEdit,
+                ES_AUTOHSCROLL | WS_BORDER | WS_TABSTOP,
+                74, 165, 198, 12, kPrefPlSearchAll, L"");
+
+            t.item(kStatic, SS_LEFT,
+                8, 187, 62, 12, kPrefPlLabelNew, L"New utags:");
+
+            t.item(kEdit,
+                ES_AUTOHSCROLL | WS_BORDER | WS_TABSTOP,
+                74, 185, 198, 12, kPrefPlNewUtags, L"");
 
             t.item(kButton, kCheck,
-                8, 143, 264, 25, kPrefCtxLookup,
-                L"Look each URL up in Radio Browser when creating utag "
-                L"files from playlist tracks (uses its station details)");
+                8, 204, 264, 10, kPrefImportDefined,
+                L"Import commands add to the playlists above, not to new playlists");
 
-            t.item(kButton, kCheck,
-                8, 171, 264, 27, kPrefTuneinDetails,
-                L"Look up station details (location, description, genre, "
-                L"region) when importing from TuneIn; one extra request "
-                L"per station");
-
-            // Playlists
-            t.item(kButton, kGroup,
-                0, 208, 280, 74, 0xFFFF,
-                L"Playlists for the browse windows");
-
-            t.item(kStatic, SS_LEFT,
-                8, 220, 62, 15, 0xFFFF, L"Radio Browser:");
-
-            t.item(kEdit,
-                ES_AUTOHSCROLL | WS_BORDER | WS_TABSTOP,
-                74, 218, 198, 11, kPrefPlRadioBrowser, L"");
-
-            t.item(kStatic, SS_LEFT,
-                8, 236, 62, 15, 0xFFFF, L"TuneIn:");
-
-            t.item(kEdit,
-                ES_AUTOHSCROLL | WS_BORDER | WS_TABSTOP,
-                74, 234, 198, 11, kPrefPlTunein, L"");
-
-            t.item(kStatic, SS_LEFT,
-                8, 252, 62, 15, 0xFFFF, L"Icecast:");
-
-            t.item(kEdit,
-                ES_AUTOHSCROLL | WS_BORDER | WS_TABSTOP,
-                74, 250, 198, 11, kPrefPlIcecast, L"");
-
-            t.item(kStatic, SS_LEFT,
-                8, 268, 62, 15, 0xFFFF, L"RCAST:");
-
-            t.item(kEdit,
-                ES_AUTOHSCROLL | WS_BORDER | WS_TABSTOP,
-                74, 266, 198, 11, kPrefPlRcast, L"");
-
-            // Station logos
-            t.item(kButton, kGroup,
-                0, 287, 280, 37, 0xFFFF, L"Station logos");
-
-            t.item(kButton, kCheck,
-                8, 299, 264, 24, kPrefLogoFileOps,
-                L"Move, copy and delete the logo image together with its "
-                L".utag file when foobar2000 moves, copies or deletes it");
-
-            // ---- Tab 2: Messages and files
+            // ---- Tab 3: Messages and files
             // (the group boxes are matched by their titles in tab_of())
             t.item(kButton, kGroup,
                 0, 17, 280, 49, 0xFFFF, L"Messages");
@@ -175,6 +219,17 @@ namespace
                 8, 83, 264, 24, kPrefRelativeRefs,
                 L"Write local file references as paths relative to the .utag "
                 L"file when creating utag files (same drive only)");
+
+            t.item(kButton, kGroup,
+                0, 113, 280, 46, 0xFFFF, L"Colours and fonts");
+
+            t.item(kStatic, SS_LEFT,
+                8, 125, 264, 10, kPrefThemeLabel,
+                L"Lists follow the colours and font of:");
+
+            t.item(kCombo,
+                CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP,
+                8, 138, 264, 60, kPrefTheme, L"");
 
             m_hwnd = CreateDialogIndirectParamW(
                 core_api::get_my_instance(),
@@ -216,7 +271,10 @@ namespace
             g_cfg_tunein_details = checked(kPrefTuneinDetails);
             g_cfg_ctx_rb_lookup = checked(kPrefCtxLookup);
             g_cfg_logo_fileops = checked(kPrefLogoFileOps);
+            g_cfg_icecast_preload = checked(kPrefIcecastPreload);
             g_cfg_relative_refs = checked(kPrefRelativeRefs);
+            g_cfg_import_defined_playlists = checked(kPrefImportDefined);
+            g_cfg_theme_source = theme_selection();
 
             g_cfg_playlist_radiobrowser.set_string(
                 playlist_utf8(kPrefPlRadioBrowser).c_str());
@@ -229,6 +287,12 @@ namespace
 
             g_cfg_playlist_rcast.set_string(
                 playlist_utf8(kPrefPlRcast).c_str());
+
+            g_cfg_playlist_search_all.set_string(
+                playlist_utf8(kPrefPlSearchAll).c_str());
+
+            g_cfg_playlist_new_utags.set_string(
+                playlist_utf8(kPrefPlNewUtags).c_str());
 
             g_cfg_default_dir.set_string(folder_utf8().c_str());
 
@@ -244,12 +308,17 @@ namespace
             set_checked(kPrefTuneinDetails, false);
             set_checked(kPrefCtxLookup, true);
             set_checked(kPrefLogoFileOps, true);
+            set_checked(kPrefIcecastPreload, false);
             set_checked(kPrefRelativeRefs, false);
+            set_checked(kPrefImportDefined, false);
+            SendDlgItemMessageW(m_hwnd, kPrefTheme, CB_SETCURSEL, 0, 0);
 
             SetDlgItemTextW(m_hwnd, kPrefPlRadioBrowser, L"RadioBrowser");
             SetDlgItemTextW(m_hwnd, kPrefPlTunein, L"Tunein");
             SetDlgItemTextW(m_hwnd, kPrefPlIcecast, L"Icecast");
             SetDlgItemTextW(m_hwnd, kPrefPlRcast, L"RCAST");
+            SetDlgItemTextW(m_hwnd, kPrefPlSearchAll, L"Search all");
+            SetDlgItemTextW(m_hwnd, kPrefPlNewUtags, L"New utags");
             SetDlgItemTextW(m_hwnd, kPrefFolder, L"");
 
             m_callback->on_state_changed();
@@ -293,7 +362,10 @@ namespace
                 checked(kPrefTuneinDetails) != static_cast<bool>(g_cfg_tunein_details) ||
                 checked(kPrefCtxLookup) != static_cast<bool>(g_cfg_ctx_rb_lookup) ||
                 checked(kPrefLogoFileOps) != static_cast<bool>(g_cfg_logo_fileops) ||
+                checked(kPrefIcecastPreload) != static_cast<bool>(g_cfg_icecast_preload) ||
                 checked(kPrefRelativeRefs) != static_cast<bool>(g_cfg_relative_refs) ||
+                checked(kPrefImportDefined) != static_cast<bool>(g_cfg_import_defined_playlists) ||
+                theme_selection() != static_cast<int>(g_cfg_theme_source) ||
                 playlist_utf8(kPrefPlRadioBrowser) !=
                 std::string(g_cfg_playlist_radiobrowser.get_ptr()) ||
                 playlist_utf8(kPrefPlTunein) !=
@@ -302,6 +374,10 @@ namespace
                 std::string(g_cfg_playlist_icecast.get_ptr()) ||
                 playlist_utf8(kPrefPlRcast) !=
                 std::string(g_cfg_playlist_rcast.get_ptr()) ||
+                playlist_utf8(kPrefPlSearchAll) !=
+                std::string(g_cfg_playlist_search_all.get_ptr()) ||
+                playlist_utf8(kPrefPlNewUtags) !=
+                std::string(g_cfg_playlist_new_utags.get_ptr()) ||
                 folder_utf8() !=
                 std::string(g_cfg_default_dir.get_ptr());
         }
@@ -317,7 +393,24 @@ namespace
             set_checked(kPrefTuneinDetails, g_cfg_tunein_details);
             set_checked(kPrefCtxLookup, g_cfg_ctx_rb_lookup);
             set_checked(kPrefLogoFileOps, g_cfg_logo_fileops);
+            set_checked(kPrefIcecastPreload, g_cfg_icecast_preload);
             set_checked(kPrefRelativeRefs, g_cfg_relative_refs);
+            set_checked(kPrefImportDefined, g_cfg_import_defined_playlists);
+
+            if (SendDlgItemMessageW(m_hwnd, kPrefTheme, CB_GETCOUNT, 0, 0) <= 0)
+            {
+                for (const wchar_t* name : { L"Automatic (the user interface in use)",
+                    L"Default UI", L"Columns UI", L"System colours" })
+                {
+                    SendDlgItemMessageW(m_hwnd, kPrefTheme, CB_ADDSTRING, 0,
+                        reinterpret_cast<LPARAM>(name));
+                }
+            }
+            {
+                const int source = g_cfg_theme_source;
+                SendDlgItemMessageW(m_hwnd, kPrefTheme, CB_SETCURSEL,
+                    (source >= 0 && source <= 3) ? source : 0, 0);
+            }
 
             try
             {
@@ -336,6 +429,14 @@ namespace
                 SetDlgItemTextW(
                     m_hwnd, kPrefPlRcast,
                     utf8_to_wide(g_cfg_playlist_rcast.get_ptr()).c_str());
+
+                SetDlgItemTextW(
+                    m_hwnd, kPrefPlSearchAll,
+                    utf8_to_wide(g_cfg_playlist_search_all.get_ptr()).c_str());
+
+                SetDlgItemTextW(
+                    m_hwnd, kPrefPlNewUtags,
+                    utf8_to_wide(g_cfg_playlist_new_utags.get_ptr()).c_str());
             }
             catch (...)
             {
@@ -360,6 +461,16 @@ namespace
                 m_hwnd, kPrefPlRcast,
                 EM_SETCUEBANNER, FALSE,
                 reinterpret_cast<LPARAM>(L"RCAST"));
+
+            SendDlgItemMessageW(
+                m_hwnd, kPrefPlSearchAll,
+                EM_SETCUEBANNER, FALSE,
+                reinterpret_cast<LPARAM>(L"Search all"));
+
+            SendDlgItemMessageW(
+                m_hwnd, kPrefPlNewUtags,
+                EM_SETCUEBANNER, FALSE,
+                reinterpret_cast<LPARAM>(L"New utags"));
 
             try
             {
@@ -400,13 +511,20 @@ namespace
             bool group = false; // group box: grows with the rows inside it
             bool check = false; // check box: wraps its text, glyph on the left
             bool flow = false;  // height follows the wrapped text
-            int tab = 0;        // page: 0 General, 1 Messages and files, -1 on every page
+            int tab = 0;        // page: 0 General, 1 Playlists, 2 Messages and files, -1 on every page
         };
 
         struct placed
         {
             int x, y, w, h; // unscrolled client coordinates
         };
+
+        int theme_selection() const
+        {
+            const LRESULT index =
+                SendDlgItemMessageW(m_hwnd, kPrefTheme, CB_GETCURSEL, 0, 0);
+            return (index >= 0 && index <= 3) ? static_cast<int>(index) : 0;
+        }
 
         // Which page a control belongs to.
         int tab_of(HWND c, const wchar_t* cls) const
@@ -416,10 +534,30 @@ namespace
 
             switch (GetDlgCtrlID(c))
             {
+            case kPrefFolder:
+            case kPrefBrowse:
+            case kPrefFolderHint:
+            case kPrefPlRadioBrowser:
+            case kPrefPlTunein:
+            case kPrefPlIcecast:
+            case kPrefPlRcast:
+            case kPrefPlLabelRb:
+            case kPrefPlLabelTi:
+            case kPrefPlLabelIce:
+            case kPrefPlLabelRc:
+            case kPrefPlSearchAll:
+            case kPrefPlLabelAll:
+            case kPrefImportDefined:
+            case kPrefPlNewUtags:
+            case kPrefPlLabelNew:
+                return 1; // Playlists
+
             case kPrefLogging:
             case kPrefPopups:
             case kPrefRelativeRefs:
-                return 1;
+            case kPrefThemeLabel:
+            case kPrefTheme:
+                return 2; // Messages and files
             }
 
             // Group boxes have no id; they are told apart by their title.
@@ -428,9 +566,14 @@ namespace
             {
                 wchar_t text[64]{};
                 GetWindowTextW(c, text, 64);
-                if (_wcsicmp(text, L"Messages") == 0 ||
-                    _wcsicmp(text, L"Local files") == 0)
+                if (_wcsicmp(text, L"Default folder") == 0 ||
+                    _wcsicmp(text, L"Playlists") == 0)
                     return 1;
+
+                if (_wcsicmp(text, L"Messages") == 0 ||
+                    _wcsicmp(text, L"Local files") == 0 ||
+                    _wcsicmp(text, L"Colours and fonts") == 0)
+                    return 2;
             }
 
             return 0;
@@ -458,9 +601,9 @@ namespace
                 SendMessageW(m_hwnd, WM_GETFONT, 0, 0), TRUE);
 
             static const wchar_t* const titles[] =
-                { L"General", L"Messages and files" };
+                { L"General", L"Playlists", L"Messages and files" };
 
-            for (int i = 0; i < 2; ++i)
+            for (int i = 0; i < 3; ++i)
             {
                 TCITEMW item{};
                 item.mask = TCIF_TEXT;
@@ -543,7 +686,8 @@ namespace
                 {
                     kind = resize_kind::stretch;
                 }
-                else if (_wcsicmp(cls, L"SysTabControl32") == 0)
+                else if (_wcsicmp(cls, L"SysTabControl32") == 0 ||
+                    _wcsicmp(cls, L"ComboBox") == 0)
                 {
                     kind = resize_kind::stretch;
                 }
@@ -1011,8 +1155,15 @@ namespace
                 case kPrefTuneinDetails:
                 case kPrefCtxLookup:
                 case kPrefLogoFileOps:
+                case kPrefIcecastPreload:
+                case kPrefImportDefined:
                 case kPrefRelativeRefs:
                     if (HIWORD(wp) == BN_CLICKED)
+                        self->m_callback->on_state_changed();
+                    break;
+
+                case kPrefTheme:
+                    if (HIWORD(wp) == CBN_SELCHANGE)
                         self->m_callback->on_state_changed();
                     break;
 
@@ -1021,6 +1172,8 @@ namespace
                 case kPrefPlTunein:
                 case kPrefPlIcecast:
                 case kPrefPlRcast:
+                case kPrefPlSearchAll:
+                case kPrefPlNewUtags:
                     if (HIWORD(wp) == EN_CHANGE)
                         self->m_callback->on_state_changed();
                     break;

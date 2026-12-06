@@ -1,5 +1,6 @@
 #include "utag_ui.h"
 #include "utag_radio.h"
+#include "utag_theme.h"
 
 // -----------------------------------------------------------------------------
 // Main menu command: File > Add internet radio url and create utag
@@ -39,8 +40,10 @@ namespace
         {
             state = reinterpret_cast<url_prompt_state*>(lp);
             SetWindowLongPtrW(dlg, DWLP_USER, lp);
+            utag_center_dialog(dlg);
             // Dark mode for the dialog and all of its controls.
             state->darkHooks.AddDialogWithControls(dlg);
+            utag_theme_apply_font_to_dialog(dlg, utag_get_theme()); // the UI's font
             modeless_dialog_manager::g_add(dlg); // Tab / Enter / Esc keys
 
             CheckDlgButton(dlg, kIdLookupCheck,
@@ -128,7 +131,7 @@ namespace
         constexpr WORD kButton = 0x0080, kEdit = 0x0081, kStatic = 0x0082;
 
         dialog_template t;
-        t.begin(WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME | DS_CENTER,
+        t.begin(WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME,
             0, 0, 260, 126, L"Add internet radio url and create utag", L"Segoe UI", 9);
         t.item(kStatic, SS_LEFT, 8, 8, 244, 10, 0xFFFF, L"Station URL:");
         t.item(kEdit, ES_AUTOHSCROLL | WS_BORDER | WS_TABSTOP, 8, 20, 244, 13,
@@ -320,7 +323,7 @@ namespace
             // failure is visible instead of silent.
             if (m_created > 0 && !m_outputPath.empty())
             {
-                const std::string playlistName = "New utags";
+                const std::string playlistName = utag_new_utags_playlist_name();
                 std::string playlistNote;
 
                 try
@@ -452,10 +455,15 @@ namespace
             }
 
             station["name"] = m_label;
+            station["album"] = "Stream";
             station["@"] = m_url;
             if (fromRadioBrowser)
                 station["title"] = m_label;
             add_country_flag(station);
+            if (!station.contains("utag source"))
+                station["utag source"] = fromRadioBrowser ? "Radio Browser" : "URL";
+            if (!station.contains("album"))
+                station["album"] = "Stream";
             const std::string contents = json::array({ station }).dump(4, ' ', false, json::error_handler_t::replace) + "\n";
 
             if (write_unique_utag(m_folder, make_safe_filename_base(m_label),
@@ -499,7 +507,7 @@ namespace
 
         // Modeless: foobar2000 stays usable; the progress window only shows up
         // when the lookup takes a moment.
-        threaded_process::g_run_modeless(
+        utag_run_modeless(
             task,
             threaded_process::flag_show_abort | threaded_process::flag_show_delayed,
             core_api::get_main_window(),

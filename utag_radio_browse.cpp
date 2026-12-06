@@ -1,4 +1,6 @@
 #include "utag_radio.h"
+#include "utag_theme.h"
+#include "utag_listview.h"
 
 #include <algorithm>
 #include <vector>
@@ -23,11 +25,7 @@ namespace
     constexpr int kIdRbbImport = 1406;
     constexpr int kIdRbbSearch = 1407; // inline search box (edit control)
 
-    // Stations requested per list. This is effectively unlimited (the Radio Browser
-    // server caps a request at 100000 anyway); the only real ceiling is the 32767 items
-    // a standard Win32 list box can hold.
     constexpr int kRbbListLimit = 100000;
-    constexpr size_t kRbbListBoxMax = 32767;
 
     // Commands on the home level.
     enum home_action
@@ -64,6 +62,9 @@ namespace
     {
         std::string title;
         std::vector<browse_entry> entries;
+        utag_sort_state sort; // column the stations are sorted by (header click)
+        std::string filter;   // lower-cased text of the search box; narrows the list
+        std::vector<size_t> view; // row shown in the list -> index in `entries`
     };
 
     // The window is modeless: state lives on the heap, freed in WM_NCDESTROY.
@@ -71,9 +72,8 @@ namespace
     {
         fb2k::CCoreDarkModeHooks darkHooks;
         std::vector<browse_level> stack; // [0] is the home level
+        bool ignoreBoxChange = false;    // set while the box is cleared by the code
     };
-
-    HWND g_radioBrowseWnd = nullptr; // the one open window, if any
 
     // ---- helpers -------------------------------------------------------------------
 
@@ -201,8 +201,7 @@ namespace
 
     std::string top_path(const char* list)
     {
-        return std::string("/json/stations/") + list + "/" +
-            std::to_string(kRbbListLimit) + "?hidebroken=true";
+        return std::string("/json/stations/") + list + "/1000?hidebroken=true";
     }
 
     // ---- loading a station list ---------------------------------------------------------
@@ -244,9 +243,6 @@ namespace
                             station_text(b.station, "name")) < 0;
                     });
 
-                // A standard list box cannot hold more than 32767 items.
-                if (m_entries.size() > kRbbListBoxMax)
-                    m_entries.resize(kRbbListBoxMax);
             }
             catch (const exception_aborted&)
             {
@@ -275,16 +271,99 @@ namespace
 
     // ---- list handling -----------------------------------------------------------------
 
+    // The country shown for a station: its name, or the code when the name is missing.
+    std::string station_country(const json& station)
+    {
+        const std::string name = station_text(station, "country");
+        return name.empty() ? station_text(station, "countrycode") : name;
+    }
+
+    // The columns of a row: a station fills them all; a menu line, section title or
+    // note only has its text in the first one.
+    std::vector<std::wstring> entry_cells(const browse_entry& e)
+    {
+        if (e.kind != browse_entry::kind_t::station)
+            return { to_wide_safe(e.label) };
+
+        const json& station = e.station;
+
+        std::string bitrate;
+        const auto bitrateIt = station.find("bitrate");
+        if (bitrateIt != station.end() && bitrateIt->is_number() && bitrateIt->get<double>() > 0)
+            bitrate = std::to_string(static_cast<long long>(bitrateIt->get<double>())) + " kbps";
+
+        return {
+            to_wide_safe(station_text(station, "name")),
+            to_wide_safe(station_text(station, "codec")),
+            to_wide_safe(bitrate),
+            to_wide_safe(station_country(station)),
+            to_wide_safe(station_text(station, "tags"))
+        };
+    }
+
+    double station_bitrate(const json& station)
+    {
+        const auto it = station.find("bitrate");
+        return (it != station.end() && it->is_number()) ? it->get<double>() : 0.0;
+    }
+
+    int compare_entries(const browse_entry& a, const browse_entry& b, int column)
+    {
+        switch (column)
+        {
+        case 0: return compare_names(station_text(a.station, "name"), station_text(b.station, "name"));
+        case 1: return compare_names(station_text(a.station, "codec"), station_text(b.station, "codec"));
+        case 2: // unknown bitrates (0) first when ascending
+        {
+            const double x = station_bitrate(a.station);
+            const double y = station_bitrate(b.station);
+            return x < y ? -1 : (x > y ? 1 : 0);
+        }
+        case 3: return compare_names(station_country(a.station), station_country(b.station));
+        case 4: return compare_names(station_text(a.station, "tags"), station_text(b.station, "tags"));
+        default: return 0;
+        }
+    }
+
+    // The text the live filter looks at: everything a station row shows.
+    std::string entry_haystack(const browse_entry& e)
+    {
+        const json& s = e.station;
+        return lowercase_ascii(station_text(s, "name") + " " + station_text(s, "codec") + " " +
+            station_country(s) + " " + station_text(s, "countrycode") + " " + station_text(s, "tags"));
+    }
+
+    // Works out which entries the list shows. With text in the box only the stations
+    // that contain every word are kept (menu lines, titles and notes are hidden).
+    void rebuild_view(browse_level& level)
+    {
+        level.view.clear();
+        const std::vector<std::string> terms = utag_filter_terms(level.filter);
+
+        for (size_t i = 0; i < level.entries.size(); ++i)
+        {
+            const browse_entry& e = level.entries[i];
+            if (!terms.empty() &&
+                (e.kind != browse_entry::kind_t::station ||
+                    !utag_filter_match(entry_haystack(e), terms)))
+                continue;
+
+            level.view.push_back(i);
+        }
+    }
+
     void refresh(HWND dlg, browse_state& state)
     {
         const HWND list = GetDlgItem(dlg, kIdRbbList);
-        const browse_level& level = state.stack.back();
+        browse_level& level = state.stack.back();
+
+        rebuild_view(level);
 
         SendMessageW(list, WM_SETREDRAW, FALSE, 0);
-        SendMessageW(list, LB_RESETCONTENT, 0, 0);
-        for (const auto& e : level.entries)
-            SendMessageW(list, LB_ADDSTRING, 0,
-                reinterpret_cast<LPARAM>(to_wide_safe(e.label).c_str()));
+        utag_listview_clear(list);
+        for (const size_t i : level.view)
+            utag_listview_append(list, entry_cells(level.entries[i]));
+        utag_listview_show_sort(list, level.sort);
         SendMessageW(list, WM_SETREDRAW, TRUE, 0);
         InvalidateRect(list, nullptr, TRUE);
 
@@ -298,25 +377,66 @@ namespace
         EnableWindow(GetDlgItem(dlg, kIdRbbHome), canGoBack);
     }
 
-    std::vector<int> selected_indices(HWND dlg)
+    // Indexes into level.entries of the selected rows (the list may be filtered).
+    std::vector<int> selected_indices(HWND dlg, const browse_state& state)
     {
-        const HWND list = GetDlgItem(dlg, kIdRbbList);
+        const browse_level& level = state.stack.back();
         std::vector<int> result;
 
-        const LRESULT count = SendMessageW(list, LB_GETSELCOUNT, 0, 0);
-        if (count == LB_ERR || count <= 0)
-            return result;
-
-        result.resize(static_cast<size_t>(count));
-        const LRESULT got = SendMessageW(list, LB_GETSELITEMS,
-            static_cast<WPARAM>(result.size()), reinterpret_cast<LPARAM>(result.data()));
-
-        if (got == LB_ERR)
-            result.clear();
-        else
-            result.resize(static_cast<size_t>(got));
+        for (const int row : utag_listview_selected(GetDlgItem(dlg, kIdRbbList)))
+        {
+            if (row >= 0 && static_cast<size_t>(row) < level.view.size())
+                result.push_back(static_cast<int>(level.view[static_cast<size_t>(row)]));
+        }
 
         return result;
+    }
+
+    // Header click: sort the stations of this list by that column (again: reverse).
+    // Menu lines and notes stay where they are; the selection moves with its rows.
+    void sort_by_column(HWND dlg, browse_state& state, int column)
+    {
+        browse_level& level = state.stack.back();
+
+        const auto isStation = [](const browse_entry& e)
+        {
+            return e.kind == browse_entry::kind_t::station;
+        };
+
+        if (column < 0 || column > 4 ||
+            std::count_if(level.entries.begin(), level.entries.end(), isStation) < 2)
+            return;
+
+        const std::vector<int> selected = selected_indices(dlg, state);
+
+        utag_sort_click(level.sort, column);
+        const std::vector<size_t> order =
+            utag_sort_rows(level.entries, level.sort, isStation, compare_entries);
+
+        std::vector<size_t> newIndex(order.size());
+        for (size_t n = 0; n < order.size(); ++n)
+            newIndex[order[n]] = n;
+
+        std::vector<int> moved;
+        for (const int row : selected)
+        {
+            if (row >= 0 && static_cast<size_t>(row) < newIndex.size())
+                moved.push_back(static_cast<int>(newIndex[static_cast<size_t>(row)]));
+        }
+
+        refresh(dlg, state);
+        utag_listview_select(GetDlgItem(dlg, kIdRbbList),
+            utag_rows_of_entries(state.stack.back().view, moved));
+    }
+
+    // Empties the box without triggering the live filter. Called when a list is
+    // opened or left, so the text typed for one list never filters another.
+    void clear_search_box(HWND dlg, browse_state& state)
+    {
+        state.ignoreBoxChange = true;
+        SetDlgItemTextW(dlg, kIdRbbSearch, L"");
+        state.ignoreBoxChange = false;
+        state.stack.back().filter.clear();
     }
 
     // Loads `path` (modal progress window, abortable) and shows the stations
@@ -328,7 +448,7 @@ namespace
         service_ptr_t<radio_list_task> task = new service_impl_t<radio_list_task>(path);
 
         // flag_show_delayed: the progress window only appears if loading is slow.
-        const bool completed = threaded_process::g_run_modal(
+        const bool completed = utag_run_modal(
             task,
             threaded_process::flag_show_abort | threaded_process::flag_show_delayed,
             dlg,
@@ -352,6 +472,7 @@ namespace
         browse_level level;
         level.title = title;
         level.entries = task->take_entries();
+        level.sort.column = 0; // the list arrives sorted by name
 
         if (level.entries.empty())
         {
@@ -362,6 +483,7 @@ namespace
         }
 
         state.stack.push_back(std::move(level));
+        clear_search_box(dlg, state);
         refresh(dlg, state);
         set_status(dlg, std::to_string(state.stack.back().entries.size()) + " entries.");
         return true;
@@ -389,6 +511,31 @@ namespace
         if (first == std::string::npos)
             return {};
         return text.substr(first, text.find_last_not_of(ws) - first + 1);
+    }
+
+    // Live filter: the box narrows the stations of the list being shown. The home
+    // list has nothing to filter, so the text there is only for a name search.
+    void apply_filter(HWND dlg, browse_state& state)
+    {
+        if (state.stack.size() < 2)
+            return;
+
+        browse_level& level = state.stack.back();
+        const std::string text = lowercase_ascii(read_search_box(dlg));
+        if (text == level.filter)
+            return;
+
+        const std::vector<int> selected = selected_indices(dlg, state); // entry indexes
+        level.filter = text;
+        refresh(dlg, state);
+        utag_listview_select(GetDlgItem(dlg, kIdRbbList),
+            utag_rows_of_entries(level.view, selected));
+
+        if (text.empty())
+            set_status(dlg, std::to_string(level.entries.size()) + " entries.");
+        else
+            set_status(dlg, std::to_string(level.view.size()) + " of " +
+                std::to_string(level.entries.size()) + " entries match. Press Enter to search Radio Browser instead.");
     }
 
     // Searches Radio Browser for station names containing the text in the box.
@@ -476,7 +623,7 @@ namespace
         const browse_level& level = state.stack.back();
 
         std::vector<json> stations;
-        for (const int index : selected_indices(dlg))
+        for (const int index : selected_indices(dlg, state))
         {
             if (index < 0 || static_cast<size_t>(index) >= level.entries.size())
                 continue;
@@ -511,7 +658,7 @@ namespace
 
     void open_selected(HWND dlg, browse_state& state)
     {
-        const std::vector<int> selected = selected_indices(dlg);
+        const std::vector<int> selected = selected_indices(dlg, state);
         const browse_level& level = state.stack.back();
 
         if (selected.empty() || selected[0] < 0 ||
@@ -555,7 +702,15 @@ namespace
             SetWindowLongPtrW(dlg, DWLP_USER, lp);
 
             state->darkHooks.AddDialogWithControls(dlg);
-            modeless_dialog_manager::g_add(dlg); // Tab / Enter / Esc keys
+            {
+                // The result table: columns like the All tab, in the UI's colors and font.
+                static const utag_lv_column columns[] = {
+                    { L"Name", 200, false }, { L"Codec", 46, false }, { L"Bitrate", 50, true },
+                    { L"Country", 80, false }, { L"Tags", 150, false }
+                };
+                utag_listview_create(dlg, kIdRbbList, 8, 37, 504, 153, columns, _countof(columns),
+                    g_cfg_rbb_columns.get_ptr());
+            }
 
             browse_level home;
             home.title = "Radio Browser";
@@ -565,7 +720,7 @@ namespace
             refresh(dlg, *state);
             set_status(dlg, "Open a list or search. Select stations and press Import selected.");
             SendDlgItemMessageW(dlg, kIdRbbSearch, EM_SETCUEBANNER, TRUE,
-                reinterpret_cast<LPARAM>(L"Search stations by name, then press Enter"));
+                reinterpret_cast<LPARAM>(L"Type to filter this list, or press Enter to search Radio Browser"));
             SetFocus(GetDlgItem(dlg, kIdRbbList));
             return FALSE; // focus set manually
         }
@@ -579,7 +734,12 @@ namespace
             const int code = HIWORD(wp);
 
             if (id == kIdRbbSearch)
-                return TRUE; // typing only; the search runs on Enter
+            {
+                // Typing narrows the list; the server search still runs on Enter.
+                if (code == EN_CHANGE && !state->ignoreBoxChange)
+                    apply_filter(dlg, *state);
+                return TRUE;
+            }
 
             {
                 const bool inSearch = GetFocus() == GetDlgItem(dlg, kIdRbbSearch);
@@ -597,7 +757,7 @@ namespace
 
             if (id == IDCANCEL)
             {
-                DestroyWindow(dlg);
+                utag_search_window_close(dlg);
                 return TRUE;
             }
 
@@ -610,6 +770,7 @@ namespace
             if (id == kIdRbbBack && state->stack.size() > 1)
             {
                 state->stack.pop_back();
+                clear_search_box(dlg, *state);
                 refresh(dlg, *state);
                 set_status(dlg, "");
                 return TRUE;
@@ -618,6 +779,7 @@ namespace
             if (id == kIdRbbHome && state->stack.size() > 1)
             {
                 state->stack.resize(1);
+                clear_search_box(dlg, *state);
                 refresh(dlg, *state);
                 set_status(dlg, "");
                 return TRUE;
@@ -632,15 +794,35 @@ namespace
             break;
         }
 
-        case WM_CLOSE:
-            DestroyWindow(dlg);
-            return TRUE;
+        case WM_NOTIFY:
+        {
+            // Double-click on a row: the same as Open / Import selected.
+            const NMHDR* notification = reinterpret_cast<const NMHDR*>(lp);
+            if (notification != nullptr && notification->idFrom == kIdRbbList &&
+                notification->code == NM_DBLCLK)
+            {
+                SendMessageW(dlg, WM_COMMAND, MAKEWPARAM(IDOK, 0), 0);
+                return TRUE;
+            }
+            if (notification != nullptr && state != nullptr &&
+                notification->idFrom == kIdRbbList && notification->code == LVN_COLUMNCLICK)
+            {
+                sort_by_column(dlg, *state, reinterpret_cast<const NMLISTVIEW*>(lp)->iSubItem);
+                return TRUE;
+            }
+            break;
+        }
+
+        case WM_DESTROY:
+        {
+            const std::string widths = utag_listview_widths_text(GetDlgItem(dlg, kIdRbbList));
+            if (!widths.empty())
+                g_cfg_rbb_columns.set_string(widths.c_str());
+            break;
+        }
 
         case WM_NCDESTROY:
-            modeless_dialog_manager::g_remove(dlg);
             SetWindowLongPtrW(dlg, DWLP_USER, 0);
-            if (g_radioBrowseWnd == dlg)
-                g_radioBrowseWnd = nullptr;
             delete state;
             break;
 
@@ -651,54 +833,41 @@ namespace
         return FALSE;
     }
 
-    // Opens the (modeless) window, or brings the open one to the front.
-    void open_radio_browse(HWND owner)
+    // Creates the Radio Browser pane: a child dialog of the unified Search window.
+    HWND create_radio_browse_pane(HWND parent)
     {
-        if (g_radioBrowseWnd != nullptr && IsWindow(g_radioBrowseWnd))
-        {
-            ShowWindow(g_radioBrowseWnd, SW_RESTORE);
-            SetForegroundWindow(g_radioBrowseWnd);
-            return;
-        }
-
         constexpr WORD kButton = 0x0080, kEdit = 0x0081, kStatic = 0x0082, kListBox = 0x0083;
 
         dialog_template t;
-        t.begin(WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME | DS_CENTER,
-            0, 0, 320, 232, L"Browse Radio Browser", L"Segoe UI", 8);
+        t.begin(WS_CHILD | DS_CONTROL,
+            0, 0, kUtagPaneWidth, kUtagPaneHeight, L"", L"Segoe UI", 8);
 
-        t.item(kStatic, SS_LEFT, 8, 6, 304, 10, kIdRbbTitle, L"");
+        t.item(kStatic, SS_LEFT, 8, 6, 504, 10, kIdRbbTitle, L"");
         t.item(kEdit, ES_AUTOHSCROLL | WS_BORDER | WS_TABSTOP,
-            8, 20, 304, 13, kIdRbbSearch, L"");
-        t.item(kListBox,
-            LBS_EXTENDEDSEL | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | WS_VSCROLL | WS_BORDER | WS_TABSTOP,
-            8, 37, 304, 153, kIdRbbList, L"");
-        t.item(kStatic, SS_LEFT, 8, 194, 304, 10, kIdRbbStatus, L"");
+            8, 20, 504, 13, kIdRbbSearch, L"");
+        t.item(kStatic, SS_LEFT, 8, 194, 504, 10, kIdRbbStatus, L"");
 
         t.item(kButton, BS_PUSHBUTTON | WS_TABSTOP, 8, 212, 40, 14, kIdRbbHome, L"Home");
         t.item(kButton, BS_PUSHBUTTON | WS_TABSTOP, 52, 212, 40, 14, kIdRbbBack, L"< Back");
-        t.item(kButton, BS_DEFPUSHBUTTON | WS_TABSTOP, 96, 212, 40, 14, IDOK, L"Open");
+        t.item(kButton, BS_PUSHBUTTON | WS_TABSTOP, 96, 212, 40, 14, IDOK, L"Open");
         t.item(kButton, BS_PUSHBUTTON | WS_TABSTOP, 140, 212, 80, 14, kIdRbbImport, L"Import selected");
-        t.item(kButton, BS_PUSHBUTTON | WS_TABSTOP, 262, 212, 50, 14, IDCANCEL, L"Close");
 
         auto* state = new browse_state;
         const HWND dlg = CreateDialogIndirectParamW(
-            core_api::get_my_instance(), t.data(), owner,
+            core_api::get_my_instance(), t.data(), parent,
             radio_browse_proc, reinterpret_cast<LPARAM>(state));
 
         if (dlg == nullptr)
         {
             delete state;
-            return;
+            return nullptr;
         }
 
-        g_radioBrowseWnd = dlg;
-        ShowWindow(dlg, SW_SHOW);
-        SetForegroundWindow(dlg);
+        return dlg;
     }
 }
 
-void utag_open_radio_browse(HWND owner)
+HWND utag_create_radio_browse_pane(HWND parent)
 {
-    open_radio_browse(owner);
+    return create_radio_browse_pane(parent);
 }

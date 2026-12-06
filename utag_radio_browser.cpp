@@ -1,4 +1,5 @@
 #include "utag_ui.h"
+#include "utag_theme.h"
 
 // -----------------------------------------------------------------------------
 // Main menu command: File > Import stations from Radio Browser...
@@ -81,8 +82,10 @@ namespace
         {
             state = reinterpret_cast<radio_prompt_state*>(lp);
             SetWindowLongPtrW(dlg, DWLP_USER, lp);
+            utag_center_dialog(dlg);
 
             state->darkHooks.AddDialogWithControls(dlg);
+            utag_theme_apply_font_to_dialog(dlg, utag_get_theme()); // the UI's font
             modeless_dialog_manager::g_add(dlg); // Tab / Enter / Esc keys
 
             SetFocus(GetDlgItem(dlg, kIdRbName));
@@ -275,7 +278,7 @@ namespace
 
         t.begin(
             WS_POPUP | WS_CAPTION | WS_SYSMENU |
-            DS_MODALFRAME | DS_CENTER,
+            DS_MODALFRAME,
             0, 0, 300, 160,
             L"Import stations from Radio Browser",
             L"Segoe UI", 8);
@@ -620,10 +623,13 @@ namespace
         {
             state = reinterpret_cast<radio_tag_picker_state*>(lp);
             SetWindowLongPtrW(dlg, DWLP_USER, lp);
+            utag_center_dialog(dlg);
 
             if (state != nullptr)
             {
                 state->darkHooks.AddDialogWithControls(dlg);
+                // UI font for every control, and the list in the UI's colors and font.
+                utag_theme_listbox_attach(dlg, GetDlgItem(dlg, kIdRbTagList));
                 rebuild_radio_tag_list(dlg, state);
             }
 
@@ -699,7 +705,7 @@ namespace
 
         t.begin(
             WS_POPUP | WS_CAPTION | WS_SYSMENU |
-            DS_MODALFRAME | DS_CENTER,
+            DS_MODALFRAME,
             0, 0, 300, 224,
             dialogTitle, L"Segoe UI", 8);
 
@@ -711,7 +717,7 @@ namespace
             8, 24, 284, 16, kIdRbTagFilter, L"");
 
         t.item(kListBox,
-            LBS_NOTIFY | LBS_NOINTEGRALHEIGHT |
+            LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | LBS_OWNERDRAWFIXED | LBS_HASSTRINGS |
             WS_VSCROLL | WS_BORDER | WS_TABSTOP,
             8, 44, 284, 148, kIdRbTagList, L"");
 
@@ -746,7 +752,7 @@ namespace
                 "/json/tags?order=stationcount&reverse=true",
                 fetched);
 
-        threaded_process::g_run_modal(
+        utag_run_modal(
             task,
             threaded_process::flag_show_abort,
             owner,
@@ -834,7 +840,7 @@ namespace
                 "/json/countries?hidebroken=true&order=name",
                 fetched);
 
-        threaded_process::g_run_modal(
+        utag_run_modal(
             task,
             threaded_process::flag_show_abort,
             owner,
@@ -939,7 +945,7 @@ namespace
                 "/json/codecs?hidebroken=true&order=stationcount&reverse=true",
                 fetched);
 
-        threaded_process::g_run_modal(
+        utag_run_modal(
             task,
             threaded_process::flag_show_abort,
             owner,
@@ -1029,7 +1035,7 @@ namespace
                 "/json/languages?hidebroken=true&order=stationcount&reverse=true",
                 fetched);
 
-        threaded_process::g_run_modal(
+        utag_run_modal(
             task,
             threaded_process::flag_show_abort,
             owner,
@@ -1133,13 +1139,19 @@ namespace
 
 
     // Radio Browser station -> .utag station object.
+    // `source` (when not empty) is stored as the "utag source" tag.
     json radio_station_to_utag(const json& station, const std::string& label,
-        const std::string& url)
+        const std::string& url, const std::string& source = std::string())
     {
         json entry = json::object();
         entry["@"] = url;
         entry["name"] = label;
         entry["title"] = label;
+        if (!source.empty())
+        {
+            entry["utag source"] = source;
+            entry["album"] = "Stream";
+        }
 
         // Comma separated tags become (multi-value) genre.
         std::vector<std::string> genres;
@@ -1267,16 +1279,18 @@ namespace
 
             // Browse windows append to the service's playlist (set in
             // preferences); the "Import from..." commands create a new playlist
-            // named like the search folder (search term and date).
+            // named like the search folder (search term and date), unless the
+            // preference to use the defined playlists is on.
             const std::string playlistNote = m_searchAllPlaylist
                 ? add_to_service_playlist(utag_service::search_all, m_createdPaths, owner)
-                : m_browseWindow
+                : (m_browseWindow || g_cfg_import_defined_playlists)
                 ? add_to_service_playlist(
                     m_source == "Icecast Directory" ? utag_service::icecast :
                     m_source == "RCAST Directory" ? utag_service::rcast :
                     utag_service::radio_browser,
                     m_createdPaths, owner)
-                : add_to_new_folder_playlist(m_folder, m_createdPaths, owner);
+                : add_to_new_playlist(
+                    m_preset ? m_description : describe_radio_query(m_query), m_createdPaths, owner);
 
             std::ostringstream results;
             results << kTitle << " - Results"
@@ -1345,11 +1359,11 @@ namespace
 
             if (stations.empty())
             {
-                m_info = "No stations matched the search; no folder created.";
+                m_info = "No stations matched the search; nothing was created.";
                 return;
             }
 
-            // Every search gets its own folder, named after the search.
+            // The files go straight into the default folder (no sub folder per search).
             DWORD folderError = 0;
             if (!create_search_folder(m_parent, m_preset ? m_description : describe_radio_query(m_query),
                 m_folder, folderError))
@@ -1416,7 +1430,7 @@ namespace
                     }
 
                     const std::string contents =
-                        json::array({ radio_station_to_utag(station, label, url) })
+                        json::array({ radio_station_to_utag(station, label, url, source_tag_name()) })
                         .dump(4, ' ', false, json::error_handler_t::replace) + "\n";
 
                     if (write_unique_utag(m_folder, make_safe_filename_base(label),
@@ -1452,6 +1466,18 @@ namespace
         radio_query m_query;
         bool m_preset = false;                  // stations given, no search
         std::string m_source = "Radio Browser"; // service the stations come from
+
+        // The directory name written to each file's "utag source" tag.
+        std::string source_tag_name() const
+        {
+            if (m_source.rfind("Icecast", 0) == 0)
+                return "Icecast";
+            if (m_source.rfind("RCAST", 0) == 0)
+                return "RCAST";
+            if (m_source.rfind("TuneIn", 0) == 0)
+                return "TuneIn";
+            return "Radio Browser";
+        }
         bool m_browseWindow = false; // true: service playlist; false: new playlist per import
         bool m_searchAllPlaylist = false; // true: the "Search all" playlist (overrides the above)
         std::string m_description;              // folder name for a preset import
@@ -1477,7 +1503,7 @@ namespace
 
         // Modeless: a small progress window with an Abort button, while the
         // rest of foobar2000 stays usable.
-        threaded_process::g_run_modeless(
+        utag_run_modeless(
             task,
             threaded_process::flag_show_abort | threaded_process::flag_show_progress,
             core_api::get_main_window(),
@@ -1527,7 +1553,7 @@ void radio_start_import_stations(const std::string& source,
             parentFolder, browseWindow, searchAllPlaylist);
 
     const std::string title = "Importing stations from " + source + "...";
-    threaded_process::g_run_modeless(
+    utag_run_modeless(
         task,
         threaded_process::flag_show_abort | threaded_process::flag_show_progress,
         core_api::get_main_window(),

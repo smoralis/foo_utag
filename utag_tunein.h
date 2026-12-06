@@ -40,6 +40,11 @@ struct tunein_entry
     std::string image;
     std::string guideId;
     std::string item;  // TuneIn "item" field (station, show, ...)
+    std::string key;   // TuneIn "key" field; "nextStations" marks a link to the next page
+    std::string bitrate;     // kbps, as TuneIn gives it ("" when unknown)
+    std::string reliability; // percent, "" when unknown
+    std::string formats;     // codec(s), e.g. "mp3" or "aac,mp3"
+    std::string playing;     // what is on now, when the list says
     int action = 0;
 };
 

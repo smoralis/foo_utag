@@ -3,6 +3,5 @@
 /x64
 /.vs
 .gitattributes
-foo_utag.sln
-foo_utag.vcxproj*
 /bk
+/Win32

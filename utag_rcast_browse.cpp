@@ -1,4 +1,6 @@
 #include "utag_radio.h"
+#include "utag_theme.h"
+#include "utag_listview.h"
 
 #include <regex>
 #include <cstdlib>
@@ -24,12 +26,13 @@ namespace
         fb2k::CCoreDarkModeHooks darkHooks;
         std::vector<rcast_station> all;
         std::vector<size_t> visible;
-        std::string filter;
+        std::string filter; // text of the search box, as it narrows the table
+        std::string query;  // text of the last server-side search (empty when browsing all)
         size_t page = 1;
         size_t pageCount = 1;
         bool browsingAll = false;
+        utag_sort_state sort; // column the table is sorted by (header click)
     };
-    HWND g_rcastWnd = nullptr;
 
     std::wstring wide(const std::string& s) { try { return utf8_to_wide(s); } catch (...) { return {}; } }
     std::string trim_rc(const std::string& s) {
@@ -368,6 +371,49 @@ namespace
         catch (const std::exception& e) { error = e.what(); }
         catch (...) { error = "Could not contact the RCAST directory."; } return false;
     }
+    // The genre pills ("station-pills") of the station card that the link at `from`
+    // belongs to, joined with ", ". Empty when the card has none.
+    std::string listing_genres(const std::string& html, size_t from) {
+        const size_t nextCard = html.find("js-station", from);
+        const size_t pills = html.find("station-pills", from);
+        if (pills == std::string::npos || (nextCard != std::string::npos && pills > nextCard))
+            return {};
+        const size_t end = html.find("</div>", pills);
+        const std::string block = html.substr(pills,
+            end == std::string::npos ? std::string::npos : end - pills);
+        const std::regex pill(
+            R"(<span\b[^>]*class\s*=\s*["'][^"']*\bpill\b[^"']*["'][^>]*>([\s\S]*?)</span>)",
+            std::regex::icase);
+        std::string genres;
+        for (std::sregex_iterator i(block.begin(), block.end(), pill), e; i != e; ++i) {
+            const std::string text = strip_tags((*i)[1].str());
+            if (text.empty()) continue;
+            if (!genres.empty()) genres += ", ";
+            genres += text;
+        }
+        return genres;
+    }
+    // What the listing shows as playing now for the station card the link at `from`
+    // belongs to. RCAST stations often send placeholders or page source instead of a
+    // title, so those are dropped; empty then.
+    std::string listing_song(const std::string& html, size_t from) {
+        const size_t nextCard = html.find("js-station", from);
+        const size_t marker = html.find("station-song", from);
+        if (marker == std::string::npos || (nextCard != std::string::npos && marker > nextCard))
+            return {};
+        const size_t textStart = html.find('>', marker);
+        if (textStart == std::string::npos) return {};
+        const size_t textEnd = html.find("</p>", textStart);
+        if (textEnd == std::string::npos) return {};
+        const std::string song = strip_tags(html.substr(textStart + 1, textEnd - textStart - 1));
+        if (song.empty() || song.size() > 150) return {};
+        if (song.find_first_of("{}<>") != std::string::npos) return {};
+        const std::string lower = lowercase_ascii(song);
+        for (const char* junk : { "function", "gtag", "forbidden", "not found", "invalid mount", "unknown - track" })
+            if (lower.find(junk) != std::string::npos) return {};
+        if (song.find_first_not_of("0123456789 -:.") == std::string::npos) return {}; // "9999999 - 9999999"
+        return song;
+    }
     std::vector<rcast_station> parse_directory(const std::string& html) {
         std::vector<rcast_station> out;
         // Current RCAST directory links use /radio/<id>/<slug> on
@@ -400,6 +446,12 @@ namespace
             // homepage is extracted from the station detail page.
             s.data["source"] = "RCAST";
             s.data["directory_url"] = s.page;
+
+            // The listing shows each station's genres as small labels; the station
+            // page (read at import) replaces them with its own genre when it has one.
+            s.genre = listing_genres(html, static_cast<size_t>(i->position() + i->length()));
+            set_if_value(s.data, "genre", s.genre);
+            s.song = listing_song(html, static_cast<size_t>(i->position() + i->length()));
 
             bool duplicate = false;
             for (const auto& old : out) if (old.url == s.url) { duplicate = true; break; }
@@ -530,40 +582,107 @@ namespace
     };
     void status(HWND w, const std::string& s) { SetDlgItemTextW(w, kIdRStatus, wide(s).c_str()); }
     std::string search_text(HWND w) { wchar_t b[512] = {}; GetDlgItemTextW(w, kIdRSearch, b, _countof(b)); return trim_rc(wide_to_utf8(b)); }
+    int compare_stations(const rcast_station& a, const rcast_station& b, int column) {
+        switch (column) {
+        case 0: return compare_names(a.name, b.name);
+        case 1: return compare_names(a.genre, b.genre);
+        default: return compare_names(a.page.empty() ? a.url : a.page, b.page.empty() ? b.url : b.page);
+        }
+    }
+    std::vector<size_t> sort_stations(rcast_state& st) {
+        return utag_sort_rows(st.all, st.sort, [](const rcast_station&) { return true; }, compare_stations);
+    }
+    // Lower-case words of a box text (split at spaces, commas and semicolons).
+    std::vector<std::string> filter_words(const std::string& text) {
+        std::vector<std::string> words;
+        const std::string lowered = lowercase_ascii(text);
+        size_t pos = 0;
+        while (pos < lowered.size()) {
+            const size_t start = lowered.find_first_not_of(" \t\r\n,;", pos);
+            if (start == std::string::npos) break;
+            size_t end = lowered.find_first_of(" \t\r\n,;", start);
+            if (end == std::string::npos) end = lowered.size();
+            words.push_back(lowered.substr(start, end - start));
+            pos = end;
+        }
+        return words;
+    }
+    // " Filter: showing X of Y." while the search box narrows the table.
+    std::string filter_note(const rcast_state& st) {
+        return st.visible.size() == st.all.size() ? std::string()
+            : " Filter: showing " + std::to_string(st.visible.size()) + " of " + std::to_string(st.all.size()) + ".";
+    }
     void render(HWND w, rcast_state& st) {
-        HWND l = GetDlgItem(w, kIdRList); SendMessageW(l, WM_SETREDRAW, FALSE, 0); SendMessageW(l, LB_RESETCONTENT, 0, 0); st.visible.clear();
-        const auto q = lowercase_ascii(st.filter);
-        for (size_t n = 0; n < st.all.size(); ++n) { const auto& s = st.all[n]; if (!q.empty() && lowercase_ascii(s.name + " " + s.genre + " " + s.song).find(q) == std::string::npos)continue; st.visible.push_back(n); SendMessageW(l, LB_ADDSTRING, 0, (LPARAM)wide(s.name + "  [RCAST]").c_str()); }
+        HWND l = GetDlgItem(w, kIdRList); SendMessageW(l, WM_SETREDRAW, FALSE, 0); utag_listview_clear(l); st.visible.clear();
+        // The search box also narrows the table while typing: every word of it that was
+        // not already part of the last server-side search must be in the station's name,
+        // genre or current song.
+        const std::vector<std::string> searched = filter_words(st.query);
+        std::vector<std::string> words;
+        for (const std::string& word : filter_words(st.filter))
+            if (std::find(searched.begin(), searched.end(), word) == searched.end()) words.push_back(word);
+        for (size_t n = 0; n < st.all.size(); ++n) {
+            const auto& s = st.all[n];
+            if (!words.empty()) {
+                const std::string hay = lowercase_ascii(s.name + " " + s.genre + " " + s.song);
+                bool match = true;
+                for (const std::string& word : words) if (hay.find(word) == std::string::npos) { match = false; break; }
+                if (!match) continue;
+            }
+            st.visible.push_back(n);
+            utag_listview_append(l, { wide(s.name), wide(s.genre), wide(s.page.empty() ? s.url : s.page) });
+        }
+        utag_listview_show_sort(l, st.sort);
         SendMessageW(l, WM_SETREDRAW, TRUE, 0); InvalidateRect(l, nullptr, TRUE);
         if (st.browsingAll) {
             status(w, "RCAST directory - page " + std::to_string(st.page) + " of " + std::to_string(st.pageCount) +
-                " (" + std::to_string(st.visible.size()) + " stations on this page).");
+                " (" + std::to_string(st.all.size()) + " stations on this page)." + filter_note(st));
         } else {
-            status(w, std::to_string(st.visible.size()) + " stations returned by RCAST's directory search. Search is performed server-side across the directory.");
+            status(w, std::to_string(st.all.size()) + " stations returned by RCAST's directory search. Search is performed server-side across the directory." + filter_note(st));
         }
         EnableWindow(GetDlgItem(w, kIdRPrevious), st.browsingAll && st.page > 1);
         EnableWindow(GetDlgItem(w, kIdRNext), st.browsingAll && st.page < st.pageCount);
     }
     void load(HWND w, rcast_state& st, const std::string& query, size_t page = 1) {
         service_ptr_t<rcast_load_task> task = new service_impl_t<rcast_load_task>(query, page);
-        if (!threaded_process::g_run_modal(task, threaded_process::flag_show_abort | threaded_process::flag_show_delayed, w,
+        if (!utag_run_modal(task, threaded_process::flag_show_abort | threaded_process::flag_show_delayed, w,
             query.empty() ? "Loading RCAST directory..." : "Searching RCAST directory...")) return;
         if (!task->error().empty()) { status(w, "RCAST: " + task->error()); return; }
         st.all = task->take();
-        st.filter.clear();
+        sort_stations(st); // keeps the order chosen with a header click
+        st.query = query;
+        st.filter = query.empty() ? search_text(w) : query; // browsing keeps what was typed as the filter
         st.page = page;
         st.pageCount = task->page_count();
         st.browsingAll = query.empty();
         render(w, st);
         if (st.all.empty() && !query.empty()) status(w, "No RCAST stations matched: " + query);
     }
+    // Header click: sort the stations by that column (again: reverse), keeping the
+    // selected stations selected.
+    void sort_by_column(HWND w, rcast_state& st, int column) {
+        const HWND l = GetDlgItem(w, kIdRList);
+        if (column < 0 || column > 2 || st.all.empty()) return;
+        std::vector<char> was(st.all.size(), 0);
+        for (const int row : utag_listview_selected(l))
+            if (row >= 0 && (size_t)row < st.visible.size()) was[st.visible[(size_t)row]] = 1;
+        utag_sort_click(st.sort, column);
+        const std::vector<size_t> order = sort_stations(st);
+        std::vector<char> now(st.all.size(), 0);
+        for (size_t n = 0; n < order.size(); ++n) now[n] = was[order[n]];
+        render(w, st);
+        std::vector<int> rows;
+        for (size_t row = 0; row < st.visible.size(); ++row)
+            if (now[st.visible[row]]) rows.push_back((int)row);
+        utag_listview_select(l, rows);
+    }
     void import_selected(HWND w, rcast_state& st) {
-        HWND l = GetDlgItem(w, kIdRList); LRESULT n = SendMessageW(l, LB_GETSELCOUNT, 0, 0); if (n <= 0) { status(w, "Select one or more stations first."); return; }
-        std::vector<int> ix((size_t)n); LRESULT got = SendMessageW(l, LB_GETSELITEMS, (WPARAM)ix.size(), (LPARAM)ix.data()); std::vector<json> items;
-        for (LRESULT j = 0; j < got; ++j) { int k = ix[(size_t)j]; if (k >= 0 && (size_t)k < st.visible.size())items.push_back(st.all[st.visible[(size_t)k]].data); }
+        HWND l = GetDlgItem(w, kIdRList); const std::vector<int> ix = utag_listview_selected(l); if (ix.empty()) { status(w, "Select one or more stations first."); return; }
+        std::vector<json> items;
+        for (const int k : ix) { if (k >= 0 && (size_t)k < st.visible.size())items.push_back(st.all[st.visible[(size_t)k]].data); }
         if (items.empty())return; std::wstring folder; if (!get_default_folder(folder, false))return; size_t count = items.size();
         service_ptr_t<rcast_enrich_task> task = new service_impl_t<rcast_enrich_task>(std::move(items));
-        if (!threaded_process::g_run_modal(task, threaded_process::flag_show_abort | threaded_process::flag_show_delayed, w,
+        if (!utag_run_modal(task, threaded_process::flag_show_abort | threaded_process::flag_show_delayed, w,
             "Fetching RCAST station metadata...")) return;
         items = task->take();
         radio_start_import_stations("RCAST Directory", "RCAST Directory", std::move(items), folder, true);
@@ -572,27 +691,33 @@ namespace
     INT_PTR CALLBACK proc(HWND w, UINT m, WPARAM p, LPARAM lp) {
         auto* st = (rcast_state*)GetWindowLongPtrW(w, DWLP_USER);
         switch (m) {
-        case WM_INITDIALOG: st = (rcast_state*)lp; SetWindowLongPtrW(w, DWLP_USER, lp); st->darkHooks.AddDialogWithControls(w); modeless_dialog_manager::g_add(w); SendDlgItemMessageW(w, kIdRSearch, EM_SETCUEBANNER, TRUE, (LPARAM)L"Search station name, song or genre across RCAST"); return FALSE;
+        case WM_INITDIALOG: st = (rcast_state*)lp; SetWindowLongPtrW(w, DWLP_USER, lp); st->darkHooks.AddDialogWithControls(w); { static const utag_lv_column columns[] = { { L"Station", 260, false }, { L"Genre", 120, false }, { L"Page", 120, false } }; utag_listview_create(w, kIdRList, 8, 37, 504, 153, columns, _countof(columns), g_cfg_rcast_columns.get_ptr()); } SendDlgItemMessageW(w, kIdRSearch, EM_SETCUEBANNER, TRUE, (LPARAM)L"Press Enter to search the whole RCAST directory; typing also narrows the list"); return FALSE;
         case WM_COMMAND: if (!st)break;
-            if (LOWORD(p) == IDCANCEL) { DestroyWindow(w); return TRUE; }
+            if (LOWORD(p) == kIdRSearch) { if (HIWORD(p) == EN_CHANGE && !st->all.empty()) { st->filter = search_text(w); render(w, *st); } return TRUE; }
+            if (LOWORD(p) == IDCANCEL && GetFocus() == GetDlgItem(w, kIdRSearch) && !search_text(w).empty()) { SetDlgItemTextW(w, kIdRSearch, L""); return TRUE; }
+            if (LOWORD(p) == IDCANCEL) { utag_search_window_close(w); return TRUE; }
             if (LOWORD(p) == kIdRSearchAll) { const std::string q = search_text(w); if (q.empty()) { status(w, "Enter a station name, song or genre to search the complete RCAST directory."); return TRUE; }load(w, *st, q, 1); return TRUE; }
             if (LOWORD(p) == kIdRBrowseAll) { SetDlgItemTextW(w, kIdRSearch, L""); load(w, *st, {}, 1); return TRUE; }
             if (LOWORD(p) == kIdRPrevious && st->browsingAll && st->page > 1) { load(w, *st, {}, st->page - 1); return TRUE; }
             if (LOWORD(p) == kIdRNext && st->browsingAll && st->page < st->pageCount) { load(w, *st, {}, st->page + 1); return TRUE; }
             if (LOWORD(p) == IDOK && GetFocus() == GetDlgItem(w, kIdRSearch)) { const std::string q = search_text(w); if (q.empty()) status(w, "Enter a station name, song or genre to search the complete RCAST directory."); else load(w, *st, q, 1); return TRUE; }
             if (LOWORD(p) == kIdRImport || LOWOD(p) == IDOK || (LOWORD(p) == kIdRList && HIWORD(p) == LBN_DBLCLK)) { import_selected(w, *st); return TRUE; }break;
-        case WM_CLOSE:DestroyWindow(w); return TRUE; case WM_NCDESTROY:modeless_dialog_manager::g_remove(w); SetWindowLongPtrW(w, DWLP_USER, 0); if (g_rcastWnd == w)g_rcastWnd = nullptr; delete st; break;
+        case WM_NOTIFY: { const NMHDR* nm = (const NMHDR*)lp; if (nm && nm->idFrom == kIdRList && nm->code == NM_DBLCLK) { SendMessageW(w, WM_COMMAND, MAKEWPARAM(IDOK, 0), 0); return TRUE; }
+            if (nm && st && nm->idFrom == kIdRList && nm->code == LVN_COLUMNCLICK) { sort_by_column(w, *st, ((const NMLISTVIEW*)lp)->iSubItem); return TRUE; } break; }
+        case WM_DESTROY: { const std::string widths = utag_listview_widths_text(GetDlgItem(w, kIdRList)); if (!widths.empty()) g_cfg_rcast_columns.set_string(widths.c_str()); break; }
+        case WM_NCDESTROY:SetWindowLongPtrW(w, DWLP_USER, 0); delete st; break;
         }return FALSE;
     }
-    void open(HWND owner) {
-        if (g_rcastWnd && IsWindow(g_rcastWnd)) { ShowWindow(g_rcastWnd, SW_RESTORE); SetForegroundWindow(g_rcastWnd); return; }
-        constexpr WORD B = 0x0080, E = 0x0081, S = 0x0082, L = 0x0083; dialog_template t; t.begin(WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME | DS_CENTER, 0, 0, 530, 270, L"Browse RCAST Directory", L"Segoe UI", 8);
-        t.item(S, SS_LEFT, 8, 6, 514, 12, kIdRTitle, L"RCAST Internet Radio Directory"); t.item(E, ES_AUTOHSCROLL | WS_BORDER | WS_TABSTOP, 8, 20, 514, 14, kIdRSearch, L""); t.item(L, LBS_EXTENDEDSEL | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | WS_VSCROLL | WS_HSCROLL | WS_BORDER | WS_TABSTOP, 8, 38, 514, 187, kIdRList, L""); t.item(S, SS_LEFT, 8, 228, 514, 12, kIdRStatus, L"Type a station name, song or genre and press Enter, or press Browse all to list stations.");
-        t.item(B, BS_PUSHBUTTON | WS_TABSTOP, 8, 248, 88, 14, kIdRSearchAll, L"Search all"); t.item(B, BS_PUSHBUTTON | WS_TABSTOP, 100, 248, 88, 14, kIdRBrowseAll, L"Browse all"); t.item(B, BS_PUSHBUTTON | WS_TABSTOP, 192, 248, 82, 14, kIdRPrevious, L"Previous page"); t.item(B, BS_PUSHBUTTON | WS_TABSTOP, 278, 248, 82, 14, kIdRNext, L"Next page"); t.item(B, BS_DEFPUSHBUTTON | WS_TABSTOP, 366, 248, 96, 14, kIdRImport, L"Import selected"); t.item(B, BS_PUSHBUTTON | WS_TABSTOP, 468, 248, 54, 14, IDCANCEL, L"Close");
-        auto* st = new rcast_state; HWND w = CreateDialogIndirectParamW(core_api::get_my_instance(), t.data(), owner, proc, (LPARAM)st); if (!w) { delete st; return; }g_rcastWnd = w; ShowWindow(w, SW_SHOW); SetForegroundWindow(w); SetFocus(GetDlgItem(w, kIdRSearch)); // starts empty: nothing is loaded until you search or press Browse all
+    // Creates the RCAST pane: a child dialog of the unified Search window. It starts
+    // empty: nothing is loaded until you search or press Browse all.
+    HWND create_pane(HWND parent) {
+        constexpr WORD B = 0x0080, E = 0x0081, S = 0x0082, L = 0x0083; dialog_template t; t.begin(WS_CHILD | DS_CONTROL, 0, 0, kUtagPaneWidth, kUtagPaneHeight, L"", L"Segoe UI", 8);
+        t.item(S, SS_LEFT, 8, 6, 504, 10, kIdRTitle, L"RCAST Internet Radio Directory"); t.item(E, ES_AUTOHSCROLL | WS_BORDER | WS_TABSTOP, 8, 20, 504, 13, kIdRSearch, L""); t.item(S, SS_LEFT, 8, 194, 504, 10, kIdRStatus, L"Type a station name, song or genre and press Enter, or press Browse all to list stations.");
+        t.item(B, BS_PUSHBUTTON | WS_TABSTOP, 8, 212, 88, 14, kIdRSearchAll, L"Search all"); t.item(B, BS_PUSHBUTTON | WS_TABSTOP, 100, 212, 88, 14, kIdRBrowseAll, L"Browse all"); t.item(B, BS_PUSHBUTTON | WS_TABSTOP, 192, 212, 82, 14, kIdRPrevious, L"Previous page"); t.item(B, BS_PUSHBUTTON | WS_TABSTOP, 278, 212, 82, 14, kIdRNext, L"Next page"); t.item(B, BS_PUSHBUTTON | WS_TABSTOP, 366, 212, 96, 14, kIdRImport, L"Import selected");
+        auto* st = new rcast_state; HWND w = CreateDialogIndirectParamW(core_api::get_my_instance(), t.data(), parent, proc, (LPARAM)st); if (!w) { delete st; return nullptr; } return w;
     }
 }
-void utag_open_rcast_browse(HWND owner) { open(owner); }
+HWND utag_create_rcast_pane(HWND parent) { return create_pane(parent); }
 
 bool rcast_search_directory(const std::string& query, abort_callback& abort,
     threaded_process_status* status, std::vector<rcast_hit>& hits, std::string& error)
@@ -615,6 +740,7 @@ bool rcast_search_directory(const std::string& query, abort_callback& abort,
     {
         rcast_hit hit;
         hit.name = item.name;
+        hit.song = item.song;
         hit.station = std::move(item.data);
         hits.push_back(std::move(hit));
     }
@@ -632,7 +758,7 @@ bool rcast_import_stations(HWND parent, std::vector<json> stations,
     service_ptr_t<rcast_enrich_task> task =
         new service_impl_t<rcast_enrich_task>(std::move(stations));
 
-    if (!threaded_process::g_run_modal(task,
+    if (!utag_run_modal(task,
         threaded_process::flag_show_abort | threaded_process::flag_show_delayed,
         parent, "Fetching RCAST station metadata..."))
         return false;

@@ -31,8 +31,12 @@ bool prompt_text(HWND owner, const wchar_t* title, const wchar_t* label, std::st
 void report_result(const char* title, const std::string& details, const std::string& summary);
 
 // Import playlist used by the "Import from..." commands: a NEW playlist named
-// like the search folder (search term and date). Returns a one-line note for
-// the results log. Main thread only.
+// after the search (for example "Radio Browser - jazz - DE"). Returns a one-line
+// note for the results log. Main thread only.
+std::string add_to_new_playlist(const std::string& name,
+    const std::vector<std::string>& createdPaths, HWND owner);
+
+// The same, named after the last part of a folder path.
 std::string add_to_new_folder_playlist(const std::wstring& folder,
     const std::vector<std::string>& createdPaths, HWND owner);
 
@@ -45,6 +49,16 @@ const char* utag_default_playlist_name(utag_service service);
 std::string add_to_service_playlist(utag_service service,
     const std::vector<std::string>& createdPaths, HWND owner);
 
+// Name of the playlist that gets the files made with "Create utag files" and "Add
+// internet radio url and create utag" (set in preferences; default "New utags").
+std::string utag_new_utags_playlist_name();
+
+// Centres a popup window over its owner (or the foobar2000 main window), kept inside
+// the monitor's work area. Call it at the start of WM_INITDIALOG.
+void utag_center_dialog(HWND dlg);
+
+// Where the .utag files of a search or import are written: the default folder
+// itself (created when missing). There is no sub folder per search any more.
 bool create_search_folder(const std::wstring& parent, const std::string& description,
     std::wstring& folder, DWORD& error);
 
@@ -52,11 +66,46 @@ bool create_search_folder(const std::wstring& parent, const std::string& descrip
 void utag_open_station_dialog(HWND owner);
 void utag_import_from_radio_browser(HWND owner);
 void utag_open_tunein_dialog(HWND owner);   // utag_tunein.cpp (search import)
-void utag_open_tunein_browser(HWND owner);  // utag_tunein_browser.cpp
-void utag_open_radio_browse(HWND owner);    // utag_radio_browse.cpp
-void utag_open_icecast_browse(HWND owner);  // utag_icecast_browse.cpp
-void utag_open_rcast_browse(HWND owner);    // utag_rcast_browse.cpp
-void utag_open_search_all(HWND owner);      // utag_search_all.cpp (all directories at once)
+
+// ---- The unified Search window (utag_search_window.cpp)
+// One window with a tab for each way of searching: All directories at once,
+// Radio Browser, TuneIn, Icecast and RCAST. Every tab is a child dialog ("pane")
+// made by one of the factories below, created the first time its tab is opened.
+void utag_open_search(HWND owner);
+
+constexpr int kUtagPaneWidth = 520;  // dialog units; every pane has the same size
+constexpr int kUtagPaneHeight = 232;
+
+HWND utag_create_search_all_pane(HWND parent);    // utag_search_all.cpp
+HWND utag_create_radio_browse_pane(HWND parent);  // utag_radio_browse.cpp
+HWND utag_create_tunein_pane(HWND parent);        // utag_tunein_browser.cpp
+HWND utag_create_icecast_pane(HWND parent);       // utag_icecast_browse.cpp
+HWND utag_create_rcast_pane(HWND parent);         // utag_rcast_browse.cpp
+
+// A pane calls this when Esc / its close action should close the whole window.
+void utag_search_window_close(HWND pane);
+
+// The panes by index (the same tabs the Search window shows), so the Search window and
+// the Search panel (utag_search_panel.cpp) always offer the same tabs.
+int utag_search_pane_count();
+const wchar_t* utag_search_pane_title(int index);
+HWND utag_search_pane_create(int index, HWND parent);
+
+// Window property set on the host window of the Search panel (Default UI element /
+// Columns UI panel). A pane's close action does nothing inside a panel: there is no
+// window of its own to close, and the root window is foobar2000's main window.
+constexpr const wchar_t* kUtagPanelHostProp = L"foo_utag_panel_host";
+
+// The Search window if it is open, visible and not minimized; otherwise null.
+HWND utag_search_window_handle();
+
+// Progress windows. foobar2000's own progress windows ("Loading Icecast directory...",
+// "Importing stations...", "Fetching ...") do not open centered on the window the
+// user is working in, so these wrap threaded_process::g_run_modal / g_run_modeless
+// and centre the window that appears on that window (the Search window when it is
+// open, else the window passed in, else the main window).
+bool utag_run_modal(threaded_process_callback::ptr task, unsigned flags, HWND parent, const char* title);
+void utag_run_modeless(threaded_process_callback::ptr task, unsigned flags, HWND parent, const char* title);
 
 // One Icecast directory station that matched a search (utag_icecast_browse.cpp).
 struct icecast_hit
@@ -80,6 +129,7 @@ struct rcast_hit
 {
     std::string name;
     json station; // basic directory data; rcast_import_stations adds the page details
+    std::string song; // what the listing says is playing now ("" when missing or not usable)
 };
 
 // Searches the RCAST directory server-side and follows every result page.

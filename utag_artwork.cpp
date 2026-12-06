@@ -7,6 +7,7 @@
 #include <commdlg.h>
 #include <commctrl.h>
 #include <uxtheme.h>
+#include "utag_theme.h"
 
 #pragma comment(lib, "Windowscodecs.lib")
 #pragma comment(lib, "Msimg32.lib")
@@ -782,7 +783,7 @@ namespace
     // (CCoreDarkModeHooks), which leave a SysListView32 unusable. It is themed
     // here instead: dark scrollbars and header through the Windows dark mode
     // visual styles, and explicit colors for the rows.
-    void apply_list_theme(HWND list, bool dark)
+    void apply_list_theme(HWND list, bool dark, const utag_theme& theme)
     {
         const HWND header = ListView_GetHeader(list);
 
@@ -795,10 +796,10 @@ namespace
                 SetWindowSubclass(list, dark_header_subclass, 1, 0);
             }
 
-            const COLORREF background = RGB(32, 32, 32);
+            const COLORREF background = theme.valid ? theme.background : RGB(32, 32, 32);
             ListView_SetBkColor(list, background);
             ListView_SetTextBkColor(list, background);
-            ListView_SetTextColor(list, RGB(228, 228, 228));
+            ListView_SetTextColor(list, theme.valid ? theme.text : RGB(228, 228, 228));
         }
         else
         {
@@ -806,9 +807,13 @@ namespace
             if (header != nullptr)
                 SetWindowTheme(header, L"Explorer", nullptr);
 
-            ListView_SetBkColor(list, GetSysColor(COLOR_WINDOW));
-            ListView_SetTextBkColor(list, GetSysColor(COLOR_WINDOW));
-            ListView_SetTextColor(list, GetSysColor(COLOR_WINDOWTEXT));
+            const COLORREF background =
+                theme.valid ? theme.background : GetSysColor(COLOR_WINDOW);
+
+            ListView_SetBkColor(list, background);
+            ListView_SetTextBkColor(list, background);
+            ListView_SetTextColor(list,
+                theme.valid ? theme.text : GetSysColor(COLOR_WINDOWTEXT));
         }
 
         InvalidateRect(list, nullptr, TRUE);
@@ -857,7 +862,13 @@ namespace
         SendMessageW(list, LVM_INSERTCOLUMNW, 1, reinterpret_cast<LPARAM>(&column));
         ListView_SetColumnWidth(list, 1, LVSCW_AUTOSIZE_USEHEADER);
 
-        apply_list_theme(list, dialog_is_dark(dlg));
+        // Colors and list font of the active user interface (DUI / CUI).
+        const utag_theme theme = utag_get_theme();
+        utag_theme_apply_font(list, theme);
+        utag_theme_apply_font_to_dialog(dlg, theme); // all text in the window
+        apply_list_theme(list,
+            theme.valid ? utag_theme_is_dark(theme) : dialog_is_dark(dlg), theme);
+        utag_theme_listview_attach(dlg, list, theme); // the UI's selection colors
     }
 
     // The station's "homepage" tag when it is an http(s) address. Only one
@@ -1198,6 +1209,7 @@ namespace
         {
             state = reinterpret_cast<logo_state*>(lp);
             SetWindowLongPtrW(dlg, DWLP_USER, lp);
+            utag_center_dialog(dlg);
             // Hook the dialog and its controls first; the results list is created
             // afterwards so the hooks never touch it (see apply_list_theme).
             state->darkHooks.AddDialogWithControls(dlg);
@@ -1332,7 +1344,7 @@ void utag_open_logo_dialog(HWND owner, const std::vector<std::string>& utagPaths
     constexpr WORD kButton = 0x0080, kStatic = 0x0082;
 
     dialog_template t;
-    t.begin(WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME | DS_CENTER,
+    t.begin(WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME,
         0, 0, 240, 236, L"Station logo", L"Segoe UI", 9);
     t.item(kStatic, SS_LEFT | SS_ENDELLIPSIS, 8, 8, 224, 10, kIdHeader, L"");
     t.item(kStatic, SS_OWNERDRAW, 8, 22, 224, 100, kIdPreview, L"");

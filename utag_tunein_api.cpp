@@ -160,6 +160,15 @@ namespace
             e.image = ti_json_text(item, "image");
             e.guideId = ti_json_text(item, "guide_id");
             e.item = ti_lower(ti_json_text(item, "item"));
+            e.key = ti_json_text(item, "key");
+            e.bitrate = ti_json_text(item, "bitrate");
+            e.reliability = ti_json_text(item, "reliability");
+            e.formats = ti_json_text(item, "formats");
+            e.playing = ti_json_text(item, "playing");
+            if (e.playing.empty())
+                e.playing = ti_json_text(item, "current_track");
+            if (e.playing.empty())
+                e.playing = ti_json_text(item, "subtext");
 
             const std::string lowerUrl = ti_lower(e.url);
             const bool tune = lowerUrl.find("tune.ashx") != std::string::npos;
@@ -402,12 +411,13 @@ namespace
             }
 
             // Browser window: append to the TuneIn playlist (set in preferences).
-            // Search import: new playlist named like the search folder.
+            // Search import: new playlist named like the search folder, unless the
+            // preference to use the defined playlists is on.
             const std::string playlistNote = m_searchAllPlaylist
                 ? add_to_service_playlist(utag_service::search_all, m_createdPaths, owner)
-                : m_browseWindow
+                : (m_browseWindow || g_cfg_import_defined_playlists)
                 ? add_to_service_playlist(utag_service::tunein, m_createdPaths, owner)
-                : add_to_new_folder_playlist(m_folder, m_createdPaths, owner);
+                : add_to_new_playlist(m_description, m_createdPaths, owner);
 
             std::ostringstream results;
             results << "Import stations from TuneIn - Results"
@@ -448,7 +458,7 @@ namespace
 
             if (m_candidates.empty())
             {
-                m_info = "No stations to import; no folder created.";
+                m_info = "No stations to import; nothing was created.";
                 return;
             }
 
@@ -494,6 +504,8 @@ namespace
                     entry["@"] = stream.url;
                     entry["name"] = c.name;
                     entry["title"] = c.name;
+                    entry["utag source"] = "TuneIn";
+                    entry["album"] = "Stream";
                     if (!c.guideId.empty())
                         entry["stream_tunein_id"] = c.guideId;
                     if (ti_is_http(c.image))
@@ -582,7 +594,7 @@ namespace
 
             if (m_candidates.empty())
             {
-                m_info = "No stations matched the search; no folder created.";
+                m_info = "No stations matched the search; nothing was created.";
                 return false;
             }
 
@@ -676,7 +688,7 @@ namespace
     void run_import_task(service_ptr_t<threaded_process_callback> task)
     {
         // Modeless: foobar2000 stays usable while stations are resolved.
-        threaded_process::g_run_modeless(
+        utag_run_modeless(
             task,
             threaded_process::flag_show_abort | threaded_process::flag_show_progress,
             core_api::get_main_window(),

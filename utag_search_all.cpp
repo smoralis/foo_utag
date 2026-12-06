@@ -3,17 +3,19 @@
 #include "utag_tunein.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <commctrl.h>
 #include <iterator>
 #include <set>
 #include <vector>
 #include <uxtheme.h>
+#include "utag_theme.h"
 
 #pragma comment(lib, "Comctl32.lib")
 #pragma comment(lib, "UxTheme.lib")
 
 // -----------------------------------------------------------------------------
-// File > Utag Input > Search all directories...
+// The "All" tab of File > Utag Input > Search Directories...
 //
 // One search box for every directory: Radio Browser, TuneIn, the Icecast
 // directory and RCAST are searched together and the stations found are shown in a single
@@ -33,6 +35,17 @@ namespace
     constexpr int kIdAllSelectAll = 1607;
     constexpr int kIdAllImport = 1608;
     constexpr int kIdAllRcast = 1609;
+    constexpr int kIdAllCountry = 1610;
+    constexpr int kIdAllGenre = 1611;
+    constexpr int kIdAllBitrateMin = 1612;
+    constexpr int kIdAllBitrateMax = 1613;
+    constexpr int kIdAllMaxResults = 1614;
+    constexpr int kIdAllLabelCountry = 1616;
+    constexpr int kIdAllLabelGenre = 1617;
+    constexpr int kIdAllLabelBitrate = 1618;
+    constexpr int kIdAllLabelTo = 1619;
+    constexpr int kIdAllLabelKbps = 1620;
+    constexpr int kIdAllLabelMax = 1621;
 
     // Keep the combined result table bounded for responsive rendering.
     constexpr size_t kAllListMax = 32767;
@@ -56,16 +69,43 @@ namespace
         std::string url;
         json station;
         tunein_candidate candidate;
+
+        // What the filters look at. Empty / zero when the directory does not say.
+        int bitrate = 0;          // kbps
+        std::string genre;        // genre or tags
+        std::string countryText;  // country name and code
+        std::string description;  // extra text for matching
+        std::string nowPlaying;   // what is on now, when the directory says
+        std::string haystack;     // lower-case text the list filter looks at
+    };
+
+    // The options under the search box.
+    struct search_filters
+    {
+        std::vector<std::string> country; // lower-case words, all must match
+        std::vector<std::string> genre;
+        int minBitrate = 0;  // 0 = no limit
+        int maxBitrate = 0;
+        int maxResults = 0;  // 0 = no cap
+
+        bool bitrateFilter() const { return minBitrate > 0 || maxBitrate > 0; }
+        bool textFilter() const { return !country.empty() || !genre.empty(); }
     };
 
     struct all_state
     {
         fb2k::CCoreDarkModeHooks darkHooks;
         std::vector<result_row> rows;
+        std::vector<size_t> visible; // rows shown in the table (the list filter)
+        std::string filter;          // text of the search box, as it narrows the table
+        std::string status;          // status line of the last search
         std::string query;
+
+        // Result table order; changed by clicking a column header.
+        int sortColumn = -1;       // -1 = the order the search produced
+        bool sortAscending = true;
     };
 
-    HWND g_allWnd = nullptr;
 
     // ---- helpers ------------------------------------------------------------------------
 
@@ -153,6 +193,104 @@ namespace
         return info;
     }
 
+    // kbps from a JSON number or a numeric string; 0 when unknown.
+    int bitrate_kbps(const json& value)
+    {
+        if (value.is_number())
+            return value.get<double>() > 0 ? static_cast<int>(value.get<double>()) : 0;
+
+        if (value.is_string())
+        {
+            const std::string text = value.get<std::string>();
+            int number = 0;
+            bool any = false;
+            for (const char c : text)
+            {
+                if (c >= '0' && c <= '9')
+                {
+                    number = number * 10 + (c - '0');
+                    any = true;
+                    if (number > 100000)
+                        break;
+                }
+                else if (any)
+                {
+                    break;
+                }
+            }
+            return any ? number : 0;
+        }
+
+        return 0;
+    }
+
+    std::vector<std::string> split_words(const std::string& text)
+    {
+        std::vector<std::string> words;
+        const std::string lowered = lowercase_ascii(text);
+
+        size_t pos = 0;
+        while (pos < lowered.size())
+        {
+            const size_t start = lowered.find_first_not_of(" \t\r\n,;", pos);
+            if (start == std::string::npos)
+                break;
+
+            size_t end = lowered.find_first_of(" \t\r\n,;", start);
+            if (end == std::string::npos)
+                end = lowered.size();
+
+            words.push_back(lowered.substr(start, end - start));
+            pos = end;
+        }
+
+        return words;
+    }
+
+    bool contains_all(const std::string& haystack, const std::vector<std::string>& words)
+    {
+        for (const std::string& word : words)
+        {
+            if (haystack.find(word) == std::string::npos)
+                return false;
+        }
+        return true;
+    }
+
+    // Country and genre use the directory's own field where it has one; a directory
+    // that does not say (TuneIn, RCAST, Icecast for the country) is matched on the
+    // station's name and description instead. A bitrate limit needs a known bitrate.
+    bool row_passes(const result_row& row, const search_filters& f)
+    {
+        const std::string nameText = lowercase_ascii(row.name + " " + row.description);
+
+        if (!f.country.empty())
+        {
+            const std::string text = row.countryText.empty() ? nameText : lowercase_ascii(row.countryText);
+            if (!contains_all(text, f.country))
+                return false;
+        }
+
+        if (!f.genre.empty())
+        {
+            const std::string text = row.genre.empty() ? nameText : lowercase_ascii(row.genre);
+            if (!contains_all(text, f.genre))
+                return false;
+        }
+
+        if (f.bitrateFilter())
+        {
+            if (row.bitrate <= 0)
+                return false;
+            if (f.minBitrate > 0 && row.bitrate < f.minBitrate)
+                return false;
+            if (f.maxBitrate > 0 && row.bitrate > f.maxBitrate)
+                return false;
+        }
+
+        return true;
+    }
+
     // ---- dark-mode helpers (same method as Station Logo) -------------------------------
 
     bool dialog_is_dark(HWND dlg)
@@ -224,7 +362,7 @@ namespace
                     wchar_t text[256] = {};
 
                     HDITEMW headerItem = {};
-                    headerItem.mask = HDI_TEXT;
+                    headerItem.mask = HDI_TEXT | HDI_FORMAT;
                     headerItem.pszText = text;
                     headerItem.cchTextMax = _countof(text);
 
@@ -232,6 +370,9 @@ namespace
                         notification->hwndFrom,
                         static_cast<int>(draw->dwItemSpec),
                         &headerItem);
+
+                    const bool sortUp = (headerItem.fmt & HDF_SORTUP) != 0;
+                    const bool sortDown = (headerItem.fmt & HDF_SORTDOWN) != 0;
 
                     HFONT font = reinterpret_cast<HFONT>(
                         SendMessageW(notification->hwndFrom,
@@ -243,7 +384,7 @@ namespace
 
                         RECT textRect = rect;
                         textRect.left += 6;
-                        textRect.right -= 4;
+                        textRect.right -= (sortUp || sortDown) ? 20 : 4;
 
                         DrawTextW(dc, text, -1, &textRect,
                             DT_LEFT | DT_VCENTER | DT_SINGLELINE |
@@ -255,11 +396,41 @@ namespace
                     {
                         RECT textRect = rect;
                         textRect.left += 6;
-                        textRect.right -= 4;
+                        textRect.right -= (sortUp || sortDown) ? 20 : 4;
 
                         DrawTextW(dc, text, -1, &textRect,
                             DT_LEFT | DT_VCENTER | DT_SINGLELINE |
                             DT_END_ELLIPSIS);
+                    }
+
+                    if (sortUp || sortDown)
+                    {
+                        const int cx = rect.right - 12;
+                        const int cy = (rect.top + rect.bottom) / 2;
+                        POINT triangle[3];
+
+                        if (sortUp)
+                        {
+                            triangle[0] = { cx - 4, cy + 2 };
+                            triangle[1] = { cx + 4, cy + 2 };
+                            triangle[2] = { cx, cy - 3 };
+                        }
+                        else
+                        {
+                            triangle[0] = { cx - 4, cy - 2 };
+                            triangle[1] = { cx + 4, cy - 2 };
+                            triangle[2] = { cx, cy + 3 };
+                        }
+
+                        HBRUSH arrowBrush = CreateSolidBrush(textColor);
+                        const HGDIOBJ oldBrush = SelectObject(dc, arrowBrush);
+                        const HGDIOBJ oldNullPen = SelectObject(dc, GetStockObject(NULL_PEN));
+
+                        Polygon(dc, triangle, 3);
+
+                        SelectObject(dc, oldNullPen);
+                        SelectObject(dc, oldBrush);
+                        DeleteObject(arrowBrush);
                     }
 
                     HPEN pen = CreatePen(PS_SOLID, 1, divider);
@@ -283,7 +454,7 @@ namespace
         return DefSubclassProc(hwnd, msg, wp, lp);
     }
 
-    void apply_list_theme(HWND list, bool dark)
+    void apply_list_theme(HWND list, bool dark, const utag_theme& theme)
     {
         if (list == nullptr)
             return;
@@ -300,11 +471,11 @@ namespace
                 SetWindowSubclass(list, dark_header_subclass, 1, 0);
             }
 
-            const COLORREF background = RGB(32, 32, 32);
+            const COLORREF background = theme.valid ? theme.background : RGB(32, 32, 32);
 
             ListView_SetBkColor(list, background);
             ListView_SetTextBkColor(list, background);
-            ListView_SetTextColor(list, RGB(228, 228, 228));
+            ListView_SetTextColor(list, theme.valid ? theme.text : RGB(228, 228, 228));
         }
         else
         {
@@ -313,9 +484,13 @@ namespace
             if (header != nullptr)
                 SetWindowTheme(header, L"Explorer", nullptr);
 
-            ListView_SetBkColor(list, GetSysColor(COLOR_WINDOW));
-            ListView_SetTextBkColor(list, GetSysColor(COLOR_WINDOW));
-            ListView_SetTextColor(list, GetSysColor(COLOR_WINDOWTEXT));
+            const COLORREF background =
+                theme.valid ? theme.background : GetSysColor(COLOR_WINDOW);
+
+            ListView_SetBkColor(list, background);
+            ListView_SetTextBkColor(list, background);
+            ListView_SetTextColor(list,
+                theme.valid ? theme.text : GetSysColor(COLOR_WINDOWTEXT));
         }
 
         InvalidateRect(list, nullptr, TRUE);
@@ -329,8 +504,9 @@ namespace
     class all_search_task : public threaded_process_callback
     {
     public:
-        all_search_task(std::string query, bool radio, bool tunein, bool rcast)
-            : m_query(std::move(query)), m_radio(radio), m_tunein(tunein), m_rcast(rcast)
+        all_search_task(std::string query, bool radio, bool tunein, bool rcast, int radioLimit)
+            : m_query(std::move(query)), m_radio(radio), m_tunein(tunein), m_rcast(rcast),
+            m_radioLimit(radioLimit > 0 ? radioLimit : 100000)
         {
         }
 
@@ -385,7 +561,8 @@ namespace
         void search_radio_browser(abort_callback& abort)
         {
             const std::string path =
-                "/json/stations/search?hidebroken=true&order=clickcount&reverse=true&limit=100000&name=" +
+                "/json/stations/search?hidebroken=true&order=clickcount&reverse=true&limit=" +
+                std::to_string(m_radioLimit) + "&name=" +
                 percent_encode(m_query);
 
             std::string body;
@@ -429,9 +606,14 @@ namespace
                 row.format = codec_info(json_text(station, "codec"),
                     bitrate == station.end() ? json() : *bitrate);
                 row.country = json_text(station, "country");
+                row.countryText = row.country + " " + json_text(station, "countrycode");
 
                 if (row.country.empty())
                     row.country = json_text(station, "countrycode");
+
+                row.bitrate = bitrate == station.end() ? 0 : bitrate_kbps(*bitrate);
+                row.genre = json_text(station, "tags");
+                row.description = json_text(station, "language");
 
                 row.url = url;
                 row.label = make_label(row.source, name, row.format, row.country);
@@ -480,8 +662,13 @@ namespace
                 row.source = source_t::tunein;
                 row.name = e.name;
                 row.url = e.url;
-                row.label = make_label(row.source, e.name, {}, {});
+
+                // TuneIn's list says the format and bitrate of each station.
+                row.bitrate = bitrate_kbps(json(e.bitrate));
+                row.format = codec_info(e.formats, json(row.bitrate));
+                row.label = make_label(row.source, e.name, row.format, {});
                 row.candidate = { e.name, e.url, e.image, e.guideId };
+                row.nowPlaying = e.playing;
 
                 m_rows.push_back(std::move(row));
             }
@@ -510,6 +697,11 @@ namespace
                 row.url = json_text(hit.station, "url");
                 row.streamKey = stream_key(row.url);
                 row.country = json_text(hit.station, "country");
+                row.countryText = row.country;
+                row.genre = json_text(hit.station, "genre");
+                row.description = json_text(hit.station, "description");
+                row.bitrate = bitrate_kbps(hit.station.value("bitrate", json()));
+                row.nowPlaying = hit.song;
                 row.label = make_label(row.source, hit.name, {}, row.country);
                 row.station = std::move(hit.station);
 
@@ -521,6 +713,7 @@ namespace
         bool m_radio;
         bool m_tunein;
         bool m_rcast;
+        int m_radioLimit;
         std::vector<result_row> m_rows;
         std::vector<std::string> m_errors;
     };
@@ -563,23 +756,150 @@ namespace
         return result;
     }
 
-    void render(HWND dlg, const all_state& state)
+    constexpr int kColumnCount = 7;
+
+    // Arrow on the header of the column the table is sorted by.
+    void update_sort_indicator(HWND list, const all_state& state)
+    {
+        const HWND header = ListView_GetHeader(list);
+
+        if (header == nullptr)
+            return;
+
+        const int columns = Header_GetItemCount(header);
+
+        for (int i = 0; i < columns; ++i)
+        {
+            HDITEMW item = {};
+            item.mask = HDI_FORMAT;
+
+            if (!Header_GetItem(header, i, &item))
+                continue;
+
+            item.fmt &= ~(HDF_SORTUP | HDF_SORTDOWN);
+
+            if (i == state.sortColumn)
+                item.fmt |= state.sortAscending ? HDF_SORTUP : HDF_SORTDOWN;
+
+            Header_SetItem(header, i, &item);
+        }
+    }
+
+    // The format text without its trailing "NNN kbps" (the codec on its own).
+    std::string codec_part(const std::string& format)
+    {
+        std::string text = trim_ascii(format);
+
+        if (text.size() < 4 || text.compare(text.size() - 4, 4, "kbps") != 0)
+            return text;
+
+        text = trim_ascii(text.substr(0, text.size() - 4));
+
+        while (!text.empty() && text.back() >= '0' && text.back() <= '9')
+            text.pop_back();
+
+        return trim_ascii(text);
+    }
+
+    // <0, 0, >0 like compare_names, for one column of the table.
+    int compare_rows(const result_row& a, const result_row& b, int column)
+    {
+        switch (column)
+        {
+        case 0:
+            return compare_names(source_tag(a.source), source_tag(b.source));
+        case 1:
+            return compare_names(a.name, b.name);
+        case 2:
+            return compare_names(a.genre, b.genre);
+        case 3:
+            return compare_names(codec_part(a.format), codec_part(b.format));
+        case 4: // unknown bitrates (0) come first when ascending, last when descending
+            return a.bitrate < b.bitrate ? -1 : (a.bitrate > b.bitrate ? 1 : 0);
+        case 5:
+            return compare_names(a.country, b.country);
+        case 6:
+            return compare_names(a.nowPlaying, b.nowPlaying);
+        default:
+            return 0;
+        }
+    }
+
+    // The search box also narrows the table while you type: the rows that match every
+    // word of the box that was not already part of the last search (the directories
+    // matched those, possibly on text the table does not show). All rows when nothing
+    // was added to or changed in the box since the search.
+    void apply_filter(all_state& state)
+    {
+        const std::vector<std::string> searched = split_words(state.query);
+        const std::vector<std::string> typed = split_words(state.filter);
+        std::vector<std::string> words;
+
+        for (const std::string& word : typed)
+        {
+            if (std::find(searched.begin(), searched.end(), word) == searched.end())
+                words.push_back(word);
+        }
+
+        state.visible.clear();
+        state.visible.reserve(state.rows.size());
+
+        for (size_t i = 0; i < state.rows.size(); ++i)
+        {
+            bool match = true;
+
+            for (const std::string& word : words)
+            {
+                if (state.rows[i].haystack.find(word) == std::string::npos)
+                {
+                    match = false;
+                    break;
+                }
+            }
+
+            if (match)
+                state.visible.push_back(i);
+        }
+    }
+
+    // The status line: the last search, plus how many results the list filter leaves.
+    void update_status(HWND dlg, const all_state& state)
+    {
+        std::string text = state.status;
+
+        if (state.visible.size() != state.rows.size())
+        {
+            text += " Filter: showing " + std::to_string(state.visible.size()) +
+                " of " + std::to_string(state.rows.size()) + ".";
+        }
+
+        set_status(dlg, text);
+    }
+
+    void render(HWND dlg, all_state& state)
     {
         const HWND list = GetDlgItem(dlg, kIdAllList);
 
         if (list == nullptr)
             return;
 
+        apply_filter(state);
+
         SendMessageW(list, WM_SETREDRAW, FALSE, 0);
         ListView_DeleteAllItems(list);
 
-        for (const result_row& row : state.rows)
+        for (const size_t rowIndex : state.visible)
         {
+            const result_row& row = state.rows[rowIndex];
+
             const std::wstring source = to_wide_safe(source_tag(row.source));
             const std::wstring name = to_wide_safe(row.name);
-            const std::wstring format = to_wide_safe(row.format);
+            const std::wstring format = to_wide_safe(codec_part(row.format));
+            const std::wstring bitrate = row.bitrate > 0
+                ? std::to_wstring(row.bitrate) + L" kbps" : std::wstring();
+            const std::wstring genre = to_wide_safe(row.genre);
             const std::wstring country = to_wide_safe(row.country);
-            const std::wstring url = to_wide_safe(row.url);
+            const std::wstring playing = to_wide_safe(row.nowPlaying);
 
             LVITEMW item = {};
             item.mask = LVIF_TEXT;
@@ -592,14 +912,154 @@ namespace
             if (index >= 0)
             {
                 ListView_SetItemText(list, index, 1, const_cast<wchar_t*>(name.c_str()));
-                ListView_SetItemText(list, index, 2, const_cast<wchar_t*>(format.c_str()));
-                ListView_SetItemText(list, index, 3, const_cast<wchar_t*>(country.c_str()));
-                ListView_SetItemText(list, index, 4, const_cast<wchar_t*>(url.c_str()));
+                ListView_SetItemText(list, index, 2, const_cast<wchar_t*>(genre.c_str()));
+                ListView_SetItemText(list, index, 3, const_cast<wchar_t*>(format.c_str()));
+                ListView_SetItemText(list, index, 4, const_cast<wchar_t*>(bitrate.c_str()));
+                ListView_SetItemText(list, index, 5, const_cast<wchar_t*>(country.c_str()));
+                ListView_SetItemText(list, index, 6, const_cast<wchar_t*>(playing.c_str()));
             }
         }
 
         SendMessageW(list, WM_SETREDRAW, TRUE, 0);
         InvalidateRect(list, nullptr, TRUE);
+
+        update_sort_indicator(list, state);
+    }
+
+    // The rows (indexes into state.rows) of the selected table lines.
+    std::vector<int> selected_rows(HWND dlg, const all_state& state)
+    {
+        std::vector<int> rows;
+
+        for (const int item : selected_indices(dlg))
+        {
+            if (item >= 0 && static_cast<size_t>(item) < state.visible.size())
+                rows.push_back(static_cast<int>(state.visible[static_cast<size_t>(item)]));
+        }
+
+        return rows;
+    }
+
+    // Sorts the result rows by a column and shows them again. The selected stations
+    // stay selected.
+    void sort_by_column(HWND dlg, all_state& state, int column)
+    {
+        const HWND list = GetDlgItem(dlg, kIdAllList);
+
+        if (list == nullptr || column < 0 || column >= kColumnCount || state.rows.empty())
+            return;
+
+        // Same column again reverses the order.
+        if (column == state.sortColumn)
+            state.sortAscending = !state.sortAscending;
+        else
+        {
+            state.sortColumn = column;
+            state.sortAscending = true;
+        }
+
+        std::vector<char> wasSelected(state.rows.size(), 0);
+
+        for (const int index : selected_rows(dlg, state))
+        {
+            if (index >= 0 && static_cast<size_t>(index) < wasSelected.size())
+                wasSelected[static_cast<size_t>(index)] = 1;
+        }
+
+        std::vector<size_t> order(state.rows.size());
+
+        for (size_t i = 0; i < order.size(); ++i)
+            order[i] = i;
+
+        const bool ascending = state.sortAscending;
+
+        std::stable_sort(order.begin(), order.end(),
+            [&](size_t x, size_t y)
+            {
+                const result_row& a = state.rows[x];
+                const result_row& b = state.rows[y];
+
+                int result = compare_rows(a, b, column);
+
+                if (!ascending)
+                    result = -result;
+
+                if (result == 0 && column != 1)
+                    result = compare_names(a.name, b.name); // same value: by station name
+
+                return result < 0;
+            });
+
+        std::vector<result_row> sorted;
+        sorted.reserve(state.rows.size());
+
+        for (const size_t index : order)
+            sorted.push_back(std::move(state.rows[index]));
+
+        state.rows = std::move(sorted);
+
+        render(dlg, state);
+
+        for (size_t item = 0; item < state.visible.size(); ++item)
+        {
+            if (wasSelected[order[state.visible[item]]])
+                ListView_SetItemState(list, static_cast<int>(item), LVIS_SELECTED, LVIS_SELECTED);
+        }
+    }
+
+
+    // "w0,w1,..." from the settings; false when missing or not usable.
+    bool parse_column_widths(int (&widths)[kColumnCount])
+    {
+        const char* text = g_cfg_search_all_columns.get_ptr();
+
+        if (text == nullptr || *text == 0)
+            return false;
+
+        int count = 0;
+        const char* p = text;
+
+        while (*p != 0 && count < kColumnCount)
+        {
+            char* end = nullptr;
+            const long value = strtol(p, &end, 10);
+
+            if (end == p || value < 10 || value > 3000)
+                return false;
+
+            widths[count++] = static_cast<int>(value);
+            p = end;
+
+            if (*p == ',')
+                ++p;
+        }
+
+        return count == kColumnCount;
+    }
+
+    void save_column_widths(HWND dlg)
+    {
+        const HWND list = GetDlgItem(dlg, kIdAllList);
+
+        if (list == nullptr)
+            return;
+
+        std::string text;
+
+        for (int i = 0; i < kColumnCount; ++i)
+        {
+            const int width = ListView_GetColumnWidth(list, i);
+
+            if (width < 10)
+                return; // not a usable table (already torn down)
+
+            if (i > 0)
+                text += ',';
+
+            text += std::to_string(width);
+        }
+
+        g_cfg_search_all_columns.set_string(text.c_str());
     }
 
     void create_results_table(HWND dlg)
@@ -615,7 +1075,7 @@ namespace
             WC_LISTVIEWW,
             L"",
             WS_CHILD | WS_VISIBLE | WS_TABSTOP |
-            LVS_REPORT | LVS_SHOWSELALWAYS | LVS_NOSORTHEADER,
+            LVS_REPORT | LVS_SHOWSELALWAYS,
             bounds.left,
             bounds.top,
             bounds.right - bounds.left,
@@ -638,28 +1098,95 @@ namespace
         const wchar_t* names[] = {
             L"Directory",
             L"Station",
+            L"Genre",
             L"Format",
+            L"Bitrate",
             L"Country",
-            L"Stream / Guide URL"
+            L"Now playing"
         };
 
-        const int widths[] = { 82, 130, 65, 75, 152 };
+        const int widths[] = { 74, 100, 70, 40, 45, 55, 120 };
 
-        for (int i = 0; i < 5; ++i)
+        // Widths saved when the window was last closed (pixels), if any.
+        int saved[kColumnCount] = {};
+        const bool haveSaved = parse_column_widths(saved);
+
+        for (int i = 0; i < kColumnCount; ++i)
         {
             RECT columnBounds = { 0, 0, widths[i], 0 };
             MapDialogRect(dlg, &columnBounds);
 
             LVCOLUMNW column = {};
-            column.mask = LVCF_TEXT | LVCF_WIDTH;
+            column.mask = LVCF_TEXT | LVCF_WIDTH | LVCF_FMT;
+            column.fmt = i == 4 ? LVCFMT_RIGHT : LVCFMT_LEFT;
             column.pszText = const_cast<wchar_t*>(names[i]);
-            column.cx = columnBounds.right;
+            column.cx = haveSaved ? saved[i] : columnBounds.right;
 
             ListView_InsertColumn(list, i, &column);
         }
 
         // Apply the theme only after the ListView and header exist.
-        apply_list_theme(list, dialog_is_dark(dlg));
+        // Colors and list font of the active user interface (DUI / CUI).
+        const utag_theme theme = utag_get_theme();
+        utag_theme_apply_font(list, theme);
+        utag_theme_apply_font_to_dialog(dlg, theme); // all text in the window
+        apply_list_theme(list,
+            theme.valid ? utag_theme_is_dark(theme) : dialog_is_dark(dlg), theme);
+        utag_theme_listview_attach(dlg, list, theme); // the UI's selection colors
+    }
+
+    // ---- the options under the search box ----------------------------------------------
+
+    std::string read_item_text(HWND dlg, int id)
+    {
+        wchar_t buf[256] = {};
+        GetDlgItemTextW(dlg, id, buf, _countof(buf));
+
+        try
+        {
+            return trim_ascii(wide_to_utf8(buf));
+        }
+        catch (...)
+        {
+            return {};
+        }
+    }
+
+    // A positive whole number from an edit box; 0 when empty or not a number.
+    int read_item_number(HWND dlg, int id)
+    {
+        const std::string text = read_item_text(dlg, id);
+
+        long long number = 0;
+        bool any = false;
+
+        for (const char c : text)
+        {
+            if (c < '0' || c > '9')
+                break;
+
+            number = number * 10 + (c - '0');
+            any = true;
+
+            if (number > 1000000)
+                break;
+        }
+
+        if (!any)
+            return 0;
+
+        return static_cast<int>((std::min)(number, 1000000LL));
+    }
+
+    search_filters read_filters(HWND dlg)
+    {
+        search_filters f;
+        f.country = split_words(read_item_text(dlg, kIdAllCountry));
+        f.genre = split_words(read_item_text(dlg, kIdAllGenre));
+        f.minBitrate = read_item_number(dlg, kIdAllBitrateMin);
+        f.maxBitrate = read_item_number(dlg, kIdAllBitrateMax);
+        f.maxResults = read_item_number(dlg, kIdAllMaxResults);
+        return f;
     }
 
     // ---- search ---------------------------------------------------------------------------
@@ -678,6 +1205,7 @@ namespace
         const bool useTunein = is_checked(dlg, kIdAllTunein);
         const bool useIcecast = is_checked(dlg, kIdAllIcecast);
         const bool useRcast = is_checked(dlg, kIdAllRcast);
+        const search_filters filters = read_filters(dlg);
 
         if (!useRadio && !useTunein && !useIcecast && !useRcast)
         {
@@ -724,6 +1252,11 @@ namespace
                     row.streamKey = stream_key(url);
                     row.format = codec_info(hit.codec,
                         bitrate == hit.station.end() ? json() : *bitrate);
+                    row.bitrate = bitrate == hit.station.end() ? bitrate_kbps(json(hit.bitrate))
+                        : bitrate_kbps(*bitrate);
+                    row.genre = hit.genre;
+                    row.description = json_text(hit.station, "description");
+                    row.nowPlaying = json_text(hit.station, "current_song");
                     row.url = url;
                     row.label = make_label(row.source, hit.name, row.format, {});
                     row.station = std::move(hit.station);
@@ -737,9 +1270,14 @@ namespace
         {
             service_ptr_t<all_search_task> task =
                 new service_impl_t<all_search_task>(
-                    query, useRadio, useTunein, useRcast);
+                    query, useRadio, useTunein, useRcast,
+                    // Radio Browser can be asked for just the first N; not when the
+                    // results are filtered afterwards.
+                    (filters.maxResults > 0 && !filters.textFilter() &&
+                        !filters.bitrateFilter())
+                    ? filters.maxResults : 0);
 
-            const bool completed = threaded_process::g_run_modal(
+            const bool completed = utag_run_modal(
                 task,
                 threaded_process::flag_show_abort |
                 threaded_process::flag_show_delayed,
@@ -790,11 +1328,35 @@ namespace
             rows = std::move(unique);
         }
 
+        // Country, genre and bitrate filters.
+        size_t hiddenByFilters = 0;
+
+        if (filters.textFilter() || filters.bitrateFilter())
+        {
+            const size_t before = rows.size();
+
+            rows.erase(
+                std::remove_if(rows.begin(), rows.end(),
+                    [&](const result_row& row) { return !row_passes(row, filters); }),
+                rows.end());
+
+            hiddenByFilters = before - rows.size();
+        }
+
         std::stable_sort(rows.begin(), rows.end(),
-            [](const result_row& a, const result_row& b)
+            [&](const result_row& a, const result_row& b)
             {
                 return compare_names(a.name, b.name) < 0;
             });
+
+        // Optional cap on the number of results.
+        bool capped = false;
+
+        if (filters.maxResults > 0 && rows.size() > static_cast<size_t>(filters.maxResults))
+        {
+            rows.resize(static_cast<size_t>(filters.maxResults));
+            capped = true;
+        }
 
         if (rows.size() > kAllListMax)
             rows.resize(kAllListMax);
@@ -804,13 +1366,29 @@ namespace
         for (const result_row& row : rows)
             ++counts[static_cast<int>(row.source)];
 
+        for (result_row& row : rows)
+        {
+            row.haystack = lowercase_ascii(
+                std::string(source_tag(row.source)) + " " + row.name + " " + row.genre + " " +
+                row.format + " " + (row.bitrate > 0 ? std::to_string(row.bitrate) + " kbps" : std::string()) +
+                " " + row.country + " " + row.countryText + " " + row.nowPlaying + " " + row.description);
+        }
+
         state.rows = std::move(rows);
         state.query = query;
+        state.filter = query; // nothing to narrow yet
+
+        // A new search starts sorted by station name (as the rows were just ordered).
+        state.sortColumn = 1;
+        state.sortAscending = true;
 
         render(dlg, state);
 
         std::string status =
             std::to_string(state.rows.size()) + " stations";
+
+        if (capped)
+            status += " (first " + std::to_string(filters.maxResults) + ")";
 
         if (!state.rows.empty())
         {
@@ -822,10 +1400,14 @@ namespace
 
         status += ".";
 
+        if (hiddenByFilters > 0)
+            status += " " + std::to_string(hiddenByFilters) + " hidden by the filters.";
+
         for (const std::string& e : errors)
             status += " " + e + ".";
 
-        set_status(dlg, status);
+        state.status = status;
+        update_status(dlg, state);
 
         if (!state.rows.empty())
             SetFocus(GetDlgItem(dlg, kIdAllList));
@@ -840,7 +1422,7 @@ namespace
         std::vector<json> rcastStations;
         std::vector<tunein_candidate> tuneinStations;
 
-        for (const int index : selected_indices(dlg))
+        for (const int index : selected_rows(dlg, state))
         {
             if (index < 0 ||
                 static_cast<size_t>(index) >= state.rows.size())
@@ -941,6 +1523,130 @@ namespace
             "Importing " + std::to_string(count) + " station(s)...");
     }
 
+    // The rows under the search box are laid out here, in pixels, after the user
+    // interface's font was applied (it is often wider than the 8 pt Segoe UI the
+    // dialog was designed in):
+    //   row 1 (template)  search box and Search button
+    //   row 2             directory check boxes
+    //   row 3             Country, Genre, Bitrate min to max, Max results
+    // and the result list starts below row 3. Every box is sized to its own text.
+    void layout_option_rows(HWND dlg)
+    {
+        const int checkIds[] = { kIdAllRadio, kIdAllTunein, kIdAllIcecast, kIdAllRcast };
+
+        const HWND first = GetDlgItem(dlg, checkIds[0]);
+        if (first == nullptr)
+            return;
+
+        RECT firstRect = {};
+        GetWindowRect(first, &firstRect);
+        MapWindowPoints(nullptr, dlg, reinterpret_cast<POINT*>(&firstRect), 2);
+
+        const HDC dc = GetDC(dlg);
+        if (dc == nullptr)
+            return;
+
+        const HFONT font = reinterpret_cast<HFONT>(SendMessageW(first, WM_GETFONT, 0, 0));
+        const HGDIOBJ oldFont = font != nullptr ? SelectObject(dc, font) : nullptr;
+
+        TEXTMETRICW metrics = {};
+        GetTextMetricsW(dc, &metrics);
+
+        const auto textWidth = [&](HWND control)
+        {
+            wchar_t text[96] = {};
+            GetWindowTextW(control, text, _countof(text));
+
+            SIZE extent = {};
+            GetTextExtentPoint32W(dc, text, static_cast<int>(wcslen(text)), &extent);
+            return static_cast<int>(extent.cx);
+        };
+
+        const int left = firstRect.left;
+        const int gap = 14;
+        const int glyph = GetSystemMetrics(SM_CXMENUCHECK) + 8; // check mark and its gap
+        const int checkTop = firstRect.top;
+        const int checkHeight = (std::max)(static_cast<int>(firstRect.bottom - firstRect.top),
+            static_cast<int>(metrics.tmHeight) + 2);
+
+        // Row 2.
+        int x = left;
+        for (const int id : checkIds)
+        {
+            const HWND box = GetDlgItem(dlg, id);
+            if (box == nullptr)
+                continue;
+
+            const int width = glyph + textWidth(box);
+            SetWindowPos(box, nullptr, x, checkTop, width, checkHeight, SWP_NOZORDER | SWP_NOACTIVATE);
+            x += width + gap;
+        }
+
+        // Row 3.
+        const int editHeight = metrics.tmHeight + 8;
+        const int rowTop = checkTop + checkHeight + 8;
+        const int labelTop = rowTop + (editHeight - metrics.tmHeight) / 2;
+        const int average = metrics.tmAveCharWidth;
+
+        x = left;
+
+        const auto place_label = [&](int id)
+        {
+            const HWND label = GetDlgItem(dlg, id);
+            if (label == nullptr)
+                return;
+
+            const int width = textWidth(label) + 2;
+            SetWindowPos(label, nullptr, x, labelTop, width, metrics.tmHeight, SWP_NOZORDER | SWP_NOACTIVATE);
+            x += width + 6;
+        };
+
+        const auto place_edit = [&](int id, int characters)
+        {
+            const HWND edit = GetDlgItem(dlg, id);
+            if (edit == nullptr)
+                return;
+
+            const int width = average * characters + 10;
+            SetWindowPos(edit, nullptr, x, rowTop, width, editHeight, SWP_NOZORDER | SWP_NOACTIVATE);
+            x += width + gap;
+        };
+
+        place_label(kIdAllLabelCountry);
+        place_edit(kIdAllCountry, 14);
+        place_label(kIdAllLabelGenre);
+        place_edit(kIdAllGenre, 14);
+        place_label(kIdAllLabelBitrate);
+        place_edit(kIdAllBitrateMin, 5);
+        x -= gap - 6;
+        place_label(kIdAllLabelTo);
+        place_edit(kIdAllBitrateMax, 5);
+        x -= gap - 6;
+        place_label(kIdAllLabelKbps);
+        x += gap - 6;
+        place_label(kIdAllLabelMax);
+        place_edit(kIdAllMaxResults, 6);
+
+        if (oldFont != nullptr)
+            SelectObject(dc, oldFont);
+        ReleaseDC(dlg, dc);
+
+        // The result list starts below row 3 and keeps its bottom edge.
+        const HWND list = GetDlgItem(dlg, kIdAllList);
+        if (list != nullptr)
+        {
+            RECT listRect = {};
+            GetWindowRect(list, &listRect);
+            MapWindowPoints(nullptr, dlg, reinterpret_cast<POINT*>(&listRect), 2);
+
+            const int top = rowTop + editHeight + 8;
+            SetWindowPos(list, nullptr, listRect.left, top,
+                listRect.right - listRect.left,
+                (std::max)(static_cast<int>(listRect.bottom) - top, 40),
+                SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+    }
+
     // ---- window ----------------------------------------------------------------------------
 
     INT_PTR CALLBACK search_all_proc(
@@ -956,18 +1662,35 @@ namespace
             state = reinterpret_cast<all_state*>(lp);
             SetWindowLongPtrW(dlg, DWLP_USER, lp);
 
-            modeless_dialog_manager::g_add(dlg);
-
             // Apply dark-mode hooks to existing dialog controls first.
             state->darkHooks.AddDialogWithControls(dlg);
 
             // Create the ListView after the hooks have been applied.
             create_results_table(dlg);
+            layout_option_rows(dlg); // after the UI font was applied
 
-            CheckDlgButton(dlg, kIdAllRadio, BST_CHECKED);
-            CheckDlgButton(dlg, kIdAllTunein, BST_CHECKED);
-            CheckDlgButton(dlg, kIdAllIcecast, BST_CHECKED);
-            CheckDlgButton(dlg, kIdAllRcast, BST_CHECKED);
+            SendDlgItemMessageW(dlg, kIdAllSearch, EM_SETCUEBANNER, TRUE,
+                reinterpret_cast<LPARAM>(L"Press Enter to search all directories; typing also narrows the list"));
+            SendDlgItemMessageW(dlg, kIdAllCountry, EM_SETCUEBANNER, FALSE,
+                reinterpret_cast<LPARAM>(L"e.g. Greece"));
+            SendDlgItemMessageW(dlg, kIdAllGenre, EM_SETCUEBANNER, FALSE,
+                reinterpret_cast<LPARAM>(L"e.g. jazz"));
+            SendDlgItemMessageW(dlg, kIdAllBitrateMin, EM_SETCUEBANNER, FALSE,
+                reinterpret_cast<LPARAM>(L"min"));
+            SendDlgItemMessageW(dlg, kIdAllBitrateMax, EM_SETCUEBANNER, FALSE,
+                reinterpret_cast<LPARAM>(L"max"));
+            SendDlgItemMessageW(dlg, kIdAllMaxResults, EM_SETCUEBANNER, FALSE,
+                reinterpret_cast<LPARAM>(L"all"));
+
+            {
+                // The directory boxes keep their state from the last time.
+                const int services = static_cast<int>(g_cfg_search_all_services);
+                const int ids[] = { kIdAllRadio, kIdAllTunein, kIdAllIcecast, kIdAllRcast };
+
+                for (int i = 0; i < 4; ++i)
+                    CheckDlgButton(dlg, ids[i],
+                        (services & (1 << i)) != 0 ? BST_CHECKED : BST_UNCHECKED);
+            }
 
             SendDlgItemMessageW(
                 dlg,
@@ -992,8 +1715,18 @@ namespace
 
             const int id = LOWORD(wp);
 
+            // The search box also narrows the table while typing.
             if (id == kIdAllSearch)
+            {
+                if (HIWORD(wp) == EN_CHANGE && !state->rows.empty())
+                {
+                    state->filter = read_search_box(dlg);
+                    render(dlg, *state);
+                    update_status(dlg, *state);
+                }
+
                 return TRUE;
+            }
 
             {
                 const bool inSearch =
@@ -1005,11 +1738,12 @@ namespace
                     SetDlgItemTextW(dlg, kIdAllSearch, L"");
                     return TRUE;
                 }
+
             }
 
             if (id == IDCANCEL)
             {
-                DestroyWindow(dlg);
+                utag_search_window_close(dlg);
                 return TRUE;
             }
 
@@ -1057,20 +1791,36 @@ namespace
                     import_selected(dlg, *state);
                     return TRUE;
                 }
+
+                if (header != nullptr &&
+                    header->idFrom == kIdAllList &&
+                    header->code == LVN_COLUMNCLICK)
+                {
+                    const auto* click = reinterpret_cast<const NMLISTVIEW*>(lp);
+                    sort_by_column(dlg, *state, click->iSubItem);
+                    return TRUE;
+                }
             }
             break;
 
-        case WM_CLOSE:
-            DestroyWindow(dlg);
-            return TRUE;
+        case WM_DESTROY:
+            save_column_widths(dlg);
+            {
+                const int ids[] = { kIdAllRadio, kIdAllTunein, kIdAllIcecast, kIdAllRcast };
+                int services = 0;
+
+                for (int i = 0; i < 4; ++i)
+                {
+                    if (IsDlgButtonChecked(dlg, ids[i]) == BST_CHECKED)
+                        services |= 1 << i;
+                }
+
+                g_cfg_search_all_services = services;
+            }
+            break;
 
         case WM_NCDESTROY:
-            modeless_dialog_manager::g_remove(dlg);
             SetWindowLongPtrW(dlg, DWLP_USER, 0);
-
-            if (g_allWnd == dlg)
-                g_allWnd = nullptr;
-
             delete state;
             break;
 
@@ -1081,16 +1831,9 @@ namespace
         return FALSE;
     }
 
-    // Opens the modeless window, or brings the open one to the front.
-    void open_search_all(HWND owner)
+    // Creates the "All" pane: a child dialog of the unified Search window.
+    HWND create_search_all_pane(HWND parent)
     {
-        if (g_allWnd != nullptr && IsWindow(g_allWnd))
-        {
-            ShowWindow(g_allWnd, SW_RESTORE);
-            SetForegroundWindow(g_allWnd);
-            return;
-        }
-
         constexpr WORD kButton = 0x0080;
         constexpr WORD kEdit = 0x0081;
         constexpr WORD kStatic = 0x0082;
@@ -1098,10 +1841,9 @@ namespace
         dialog_template t;
 
         t.begin(
-            WS_POPUP | WS_CAPTION | WS_SYSMENU |
-            DS_MODALFRAME | DS_CENTER,
-            0, 0, 520, 232,
-            L"Search all directories",
+            WS_CHILD | DS_CONTROL,
+            0, 0, kUtagPaneWidth, kUtagPaneHeight,
+            L"",
             L"Segoe UI",
             8);
 
@@ -1114,7 +1856,7 @@ namespace
 
         t.item(
             kButton,
-            BS_DEFPUSHBUTTON | WS_TABSTOP,
+            BS_PUSHBUTTON | WS_TABSTOP,
             438, 6, 74, 15,
             IDOK,
             L"Search");
@@ -1147,6 +1889,19 @@ namespace
             kIdAllRcast,
             L"RCAST");
 
+        // Filters (positions are set by layout_option_rows).
+        t.item(kStatic, SS_LEFT, 8, 41, 30, 10, kIdAllLabelCountry, L"Country:");
+        t.item(kEdit, ES_AUTOHSCROLL | WS_BORDER | WS_TABSTOP, 40, 40, 70, 12, kIdAllCountry, L"");
+        t.item(kStatic, SS_LEFT, 116, 41, 30, 10, kIdAllLabelGenre, L"Genre:");
+        t.item(kEdit, ES_AUTOHSCROLL | WS_BORDER | WS_TABSTOP, 148, 40, 70, 12, kIdAllGenre, L"");
+        t.item(kStatic, SS_LEFT, 224, 41, 36, 10, kIdAllLabelBitrate, L"Bitrate:");
+        t.item(kEdit, ES_AUTOHSCROLL | ES_NUMBER | WS_BORDER | WS_TABSTOP, 262, 40, 28, 12, kIdAllBitrateMin, L"");
+        t.item(kStatic, SS_LEFT, 294, 41, 10, 10, kIdAllLabelTo, L"to");
+        t.item(kEdit, ES_AUTOHSCROLL | ES_NUMBER | WS_BORDER | WS_TABSTOP, 306, 40, 28, 12, kIdAllBitrateMax, L"");
+        t.item(kStatic, SS_LEFT, 338, 41, 20, 10, kIdAllLabelKbps, L"kbps");
+        t.item(kStatic, SS_LEFT, 366, 41, 50, 10, kIdAllLabelMax, L"Max results:");
+        t.item(kEdit, ES_AUTOHSCROLL | ES_NUMBER | WS_BORDER | WS_TABSTOP, 420, 40, 36, 12, kIdAllMaxResults, L"");
+
         t.item(
             kStatic,
             SS_LEFT,
@@ -1168,36 +1923,26 @@ namespace
             kIdAllImport,
             L"Import selected");
 
-        t.item(
-            kButton,
-            BS_PUSHBUTTON | WS_TABSTOP,
-            462, 214, 50, 14,
-            IDCANCEL,
-            L"Close");
-
         auto* state = new all_state;
 
         const HWND dlg = CreateDialogIndirectParamW(
             core_api::get_my_instance(),
             t.data(),
-            owner,
+            parent,
             search_all_proc,
             reinterpret_cast<LPARAM>(state));
 
         if (dlg == nullptr)
         {
             delete state;
-            return;
+            return nullptr;
         }
 
-        g_allWnd = dlg;
-
-        ShowWindow(dlg, SW_SHOW);
-        SetForegroundWindow(dlg);
+        return dlg;
     }
 }
 
-void utag_open_search_all(HWND owner)
+HWND utag_create_search_all_pane(HWND parent)
 {
-    open_search_all(owner);
+    return create_search_all_pane(parent);
 }

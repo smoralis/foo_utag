@@ -47,11 +47,6 @@ static cfg_string g_cfg_last_dir(g_guid_cfg_last_dir, "");
 static const GUID g_create_utag_auto_guid =
 { 0x6d0afa80, 0xdc5a, 0x4b66, { 0xad, 0x50, 0x54, 0x52, 0x51, 0xfd, 0xa0, 0x04 } };
 
-// Menu item: choose the default utag folder.
-// {545B0497-BF41-4F62-A79B-7DFE5A40E421}
-static const GUID g_set_utag_folder_guid =
-{ 0x545b0497, 0xbf41, 0x4f62, { 0xa7, 0x9b, 0x7d, 0xfe, 0x5a, 0x40, 0xe4, 0x21 } };
-
 // Menu items: assign / remove a station logo (the sidecar image beside the .utag).
 // {2CBC0C9A-483C-4C6D-A3F0-965041B5FF60}
 static const GUID g_set_logo_guid =
@@ -179,7 +174,7 @@ public:
         // Send successfully created files to the dedicated playlist and activate it.
         if (!m_createdPaths.empty())
         {
-            const std::string playlistName = "New utags";
+            const std::string playlistName = utag_new_utags_playlist_name();
             try
             {
                 static_api_ptr_t<playlist_manager> playlists;
@@ -296,6 +291,10 @@ private:
         if (relative_refs_enabled())
             station["@"] = make_relative_reference(item.url, wide_to_utf8(m_folder));
         add_country_flag(station);
+        if (!station.contains("utag source"))
+            station["utag source"] = fromRadioBrowser ? "Radio Browser" : "Playlist";
+        if (!station.contains("album"))
+            station["album"] = "Stream";
         const std::string contents = json::array({ station }).dump(4, ' ', false,
             json::error_handler_t::replace) + "\n";
 
@@ -436,7 +435,7 @@ static void create_utag_files_in_folder(
 
     // Modeless: foobar2000 stays usable; the progress window only shows up
     // when the lookups take a moment.
-    threaded_process::g_run_modeless(
+    utag_run_modeless(
         task,
         threaded_process::flag_show_abort | threaded_process::flag_show_progress |
         threaded_process::flag_show_delayed,
@@ -710,7 +709,7 @@ static void start_radio_browser_tagging(metadb_handle_list_cref data)
         new service_impl_t<rb_tag_task>(std::move(items), std::move(log), skipped);
 
     // Modeless: foobar2000 stays usable while Radio Browser is asked.
-    threaded_process::g_run_modeless(
+    utag_run_modeless(
         task,
         threaded_process::flag_show_abort | threaded_process::flag_show_progress |
         threaded_process::flag_show_delayed,
@@ -721,7 +720,7 @@ static void start_radio_browser_tagging(metadb_handle_list_cref data)
 class create_utag_context_menu : public contextmenu_item_simple
 {
 public:
-    enum { cmd_create = 0, cmd_create_auto, cmd_set_folder, cmd_rb_tag, cmd_set_logo, cmd_remove_logo, cmd_count };
+    enum { cmd_create = 0, cmd_create_auto, cmd_rb_tag, cmd_set_logo, cmd_remove_logo, cmd_count };
 
     unsigned get_num_items() override
     {
@@ -734,7 +733,6 @@ public:
         {
         case cmd_create:     out = "Create utag files..."; break;
         case cmd_create_auto: out = "Create utag files in default folder"; break;
-        case cmd_set_folder: out = "Set default utag folder..."; break;
         case cmd_rb_tag:     out = "Search Radio Browser and tag"; break;
         case cmd_set_logo:   out = "Set station logo..."; break;
         case cmd_remove_logo: out = "Remove station logo"; break;
@@ -746,7 +744,6 @@ public:
         switch (index)
         {
         case cmd_create_auto: return g_create_utag_auto_guid;
-        case cmd_set_folder:  return g_set_utag_folder_guid;
         case cmd_rb_tag:      return g_rb_tag_guid;
         case cmd_set_logo:    return g_set_logo_guid;
         case cmd_remove_logo: return g_remove_logo_guid;
@@ -768,9 +765,6 @@ public:
             return true;
         case cmd_create_auto:
             out = "Create one .utag file per selected track in the default folder, without asking.";
-            return true;
-        case cmd_set_folder:
-            out = "Choose the folder used by \"Create utag files in default folder\".";
             return true;
         case cmd_rb_tag:
             out = "Look up the \"@\" URL of each selected .utag in Radio Browser and write the station details into its tags.";
@@ -823,13 +817,6 @@ public:
         metadb_handle_list_cref data,
         const GUID&) override
     {
-        if (index == cmd_set_folder)
-        {
-            std::wstring folder;
-            get_default_folder(folder, true);
-            return;
-        }
-
         if (data.get_count() == 0)
             return;
 

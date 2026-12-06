@@ -1,4 +1,7 @@
 #include "utag_ui.h"
+#include "utag_theme.h"
+
+#include <shlobj.h>
 
 bool pick_folder(
     HWND owner,
@@ -289,45 +292,34 @@ std::wstring trim_wide(const std::wstring& text)
 bool create_search_folder(const std::wstring& parent, const std::string& description,
     std::wstring& folder, DWORD& error)
 {
-    std::wstring base = make_safe_filename_base(description);
-    if (base.size() > 100)
-        base.resize(100);
-    while (!base.empty() && (base.back() == L'.' || base.back() == L' '))
-        base.pop_back();
-    if (base.empty())
-        base = L"Radio Browser";
+    (void)description;
 
-    SYSTEMTIME now;
-    GetLocalTime(&now);
-    wchar_t stamp[32];
-    swprintf_s(stamp, L"%04u-%02u-%02u %02u-%02u-%02u",
-        now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute, now.wSecond);
-    base += L" - ";
-    base += stamp;
-
+    // The .utag files of every search and import go straight into the default
+    // folder: no sub folder per search any more. The folder is only created when
+    // it does not exist yet.
     std::wstring root = parent;
-    if (!root.empty() && root.back() != L'\\' && root.back() != L'/')
-        root += L'\\';
+    while (root.size() > 3 && (root.back() == L'\\' || root.back() == L'/'))
+        root.pop_back();
 
-    for (unsigned suffix = 1; suffix <= 99; ++suffix)
+    if (root.empty())
     {
-        std::wstring name = base;
-        if (suffix > 1)
-            name += L" (" + std::to_wstring(suffix) + L")";
-
-        const std::wstring path = root + name;
-        if (CreateDirectoryW(path.c_str(), nullptr))
-        {
-            folder = path;
-            return true;
-        }
-
-        error = GetLastError();
-        if (error != ERROR_ALREADY_EXISTS)
-            return false;
+        error = ERROR_BAD_PATHNAME;
+        return false;
     }
 
-    return false;
+    const DWORD attributes = GetFileAttributesW(root.c_str());
+    if (attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_DIRECTORY) == 0)
+    {
+        const int result = SHCreateDirectoryExW(nullptr, root.c_str(), nullptr);
+        if (result != ERROR_SUCCESS && result != ERROR_ALREADY_EXISTS && result != ERROR_FILE_EXISTS)
+        {
+            error = static_cast<DWORD>(result);
+            return false;
+        }
+    }
+
+    folder = root;
+    return true;
 }
 
 // ---- small modal text prompt (shared by the browse windows)
@@ -351,7 +343,9 @@ namespace
         case WM_INITDIALOG:
             state = reinterpret_cast<prompt_state*>(lp);
             SetWindowLongPtrW(dlg, DWLP_USER, lp);
+            utag_center_dialog(dlg);
             state->darkHooks.AddDialogWithControls(dlg);
+            utag_theme_apply_font_to_dialog(dlg, utag_get_theme()); // the UI's font
             SetDlgItemTextW(dlg, kIdPrEdit, state->text.c_str());
             SendDlgItemMessageW(dlg, kIdPrEdit, EM_SETSEL, 0, -1);
             SetFocus(GetDlgItem(dlg, kIdPrEdit));
@@ -386,7 +380,7 @@ bool prompt_text(HWND owner, const wchar_t* title, const wchar_t* label, std::st
     constexpr WORD kButton = 0x0080, kEdit = 0x0081, kStatic = 0x0082;
 
     dialog_template t;
-    t.begin(WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME | DS_CENTER,
+    t.begin(WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME,
         0, 0, 260, 72, title, L"Segoe UI", 8);
 
     t.item(kStatic, SS_LEFT, 8, 8, 244, 20, 0xFFFF, label);
@@ -447,6 +441,222 @@ void report_result(const char* title, const std::string& details, const std::str
 // -----------------------------------------------------------------------------
 // Service playlists
 // -----------------------------------------------------------------------------
+
+std::string utag_new_utags_playlist_name()
+{
+    std::string name = g_cfg_playlist_new_utags.get_ptr();
+
+    const char* ws = " \t\r\n";
+    const size_t first = name.find_first_not_of(ws);
+    name = first == std::string::npos
+        ? std::string()
+        : name.substr(first, name.find_last_not_of(ws) - first + 1);
+
+    return name.empty() ? std::string("New utags") : name;
+}
+
+void utag_center_dialog(HWND dlg)
+{
+    if (dlg == nullptr)
+        return;
+
+    HWND owner = GetWindow(dlg, GW_OWNER);
+    if (owner == nullptr)
+        owner = GetParent(dlg);
+    if (owner != nullptr)
+        owner = GetAncestor(owner, GA_ROOT);
+    if (owner == nullptr || !IsWindowVisible(owner) || IsIconic(owner))
+        owner = core_api::get_main_window();
+    if (owner != nullptr && (!IsWindowVisible(owner) || IsIconic(owner)))
+        owner = nullptr;
+
+    RECT dialogRect = {};
+    if (!GetWindowRect(dlg, &dialogRect))
+        return;
+
+    const int width = dialogRect.right - dialogRect.left;
+    const int height = dialogRect.bottom - dialogRect.top;
+
+    MONITORINFO monitor = { sizeof(monitor) };
+    const HMONITOR handle = MonitorFromWindow(owner != nullptr ? owner : dlg, MONITOR_DEFAULTTONEAREST);
+    if (!GetMonitorInfoW(handle, &monitor))
+        return;
+
+    RECT around = monitor.rcWork;
+    if (owner != nullptr)
+        GetWindowRect(owner, &around);
+
+    int x = (around.left + around.right - width) / 2;
+    int y = (around.top + around.bottom - height) / 2;
+
+    x = (std::max)(static_cast<int>(monitor.rcWork.left),
+        (std::min)(x, static_cast<int>(monitor.rcWork.right) - width));
+    y = (std::max)(static_cast<int>(monitor.rcWork.top),
+        (std::min)(y, static_cast<int>(monitor.rcWork.bottom) - height));
+
+    SetWindowPos(dlg, nullptr, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
+// -----------------------------------------------------------------------------
+// Progress windows centred on the window being worked in
+// -----------------------------------------------------------------------------
+
+namespace
+{
+    HHOOK g_progressHook = nullptr;
+    int g_progressHookDepth = 0;
+    HWND g_progressAround = nullptr;
+    std::wstring g_progressTitle;
+
+    // Centres `window` over `around` (or the work area of its monitor).
+    void center_over_window(HWND window, HWND around)
+    {
+        RECT rect = {};
+        if (window == nullptr || !GetWindowRect(window, &rect))
+            return;
+
+        const int width = rect.right - rect.left;
+        const int height = rect.bottom - rect.top;
+
+        MONITORINFO monitor = { sizeof(monitor) };
+        const HMONITOR handle = MonitorFromWindow(around != nullptr ? around : window, MONITOR_DEFAULTTONEAREST);
+        if (!GetMonitorInfoW(handle, &monitor))
+            return;
+
+        RECT target = monitor.rcWork;
+        if (around != nullptr)
+            GetWindowRect(around, &target);
+
+        int x = (target.left + target.right - width) / 2;
+        int y = (target.top + target.bottom - height) / 2;
+
+        x = (std::max)(static_cast<int>(monitor.rcWork.left),
+            (std::min)(x, static_cast<int>(monitor.rcWork.right) - width));
+        y = (std::max)(static_cast<int>(monitor.rcWork.top),
+            (std::min)(y, static_cast<int>(monitor.rcWork.bottom) - height));
+
+        SetWindowPos(window, nullptr, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+
+    bool is_progress_window(HWND window)
+    {
+        if (window == nullptr || window == g_progressAround || GetAncestor(window, GA_ROOT) != window)
+            return false;
+
+        wchar_t cls[16] = {};
+        GetClassNameW(window, cls, _countof(cls));
+        if (_wcsicmp(cls, L"#32770") != 0)
+            return false;
+
+        wchar_t caption[256] = {};
+        GetWindowTextW(window, caption, _countof(caption));
+        return g_progressTitle.empty() || g_progressTitle == caption;
+    }
+
+    // Watches this thread's windows while a progress window is being opened: once the
+    // window has been shown (so its own placement is done), it is moved to the centre.
+    LRESULT CALLBACK progress_hook_proc(int code, WPARAM wp, LPARAM lp)
+    {
+        if (code >= 0)
+        {
+            const auto* message = reinterpret_cast<const CWPRETSTRUCT*>(lp);
+
+            if (message != nullptr && message->message == WM_SHOWWINDOW && message->wParam != FALSE &&
+                is_progress_window(message->hwnd) && GetPropW(message->hwnd, L"utag.centered") == nullptr)
+            {
+                SetPropW(message->hwnd, L"utag.centered", reinterpret_cast<HANDLE>(1));
+                center_over_window(message->hwnd, g_progressAround);
+            }
+        }
+
+        return CallNextHookEx(g_progressHook, code, wp, lp);
+    }
+
+    struct progress_scope
+    {
+        explicit progress_scope(HWND around, const char* title)
+        {
+            g_progressAround = around;
+
+            try
+            {
+                g_progressTitle = title != nullptr ? utf8_to_wide(title) : std::wstring();
+            }
+            catch (...)
+            {
+                g_progressTitle.clear();
+            }
+
+            if (g_progressHookDepth++ == 0)
+            {
+                g_progressHook = SetWindowsHookExW(WH_CALLWNDPROCRET, progress_hook_proc,
+                    nullptr, GetCurrentThreadId());
+            }
+        }
+
+        ~progress_scope()
+        {
+            if (--g_progressHookDepth == 0 && g_progressHook != nullptr)
+            {
+                UnhookWindowsHookEx(g_progressHook);
+                g_progressHook = nullptr;
+            }
+
+            // A window that opened without the hook seeing it (shown another way): find it by
+            // its caption and centre it now.
+            if (!g_progressTitle.empty())
+            {
+                const HWND window = FindWindowW(L"#32770", g_progressTitle.c_str());
+                if (window != nullptr && IsWindowVisible(window) &&
+                    GetCurrentThreadId() == GetWindowThreadProcessId(window, nullptr) &&
+                    GetPropW(window, L"utag.centered") == nullptr)
+                {
+                    SetPropW(window, L"utag.centered", reinterpret_cast<HANDLE>(1));
+                    center_over_window(window, g_progressAround);
+                }
+            }
+        }
+
+        progress_scope(const progress_scope&) = delete;
+        progress_scope& operator=(const progress_scope&) = delete;
+    };
+
+    // The window the progress window is centred on, and the parent it is given.
+    HWND progress_parent(HWND parent)
+    {
+        HWND root = parent != nullptr ? GetAncestor(parent, GA_ROOT) : nullptr;
+        if (root == nullptr)
+            root = core_api::get_main_window();
+        return root;
+    }
+
+    HWND progress_around(HWND parent)
+    {
+        const HWND search = utag_search_window_handle();
+        if (search != nullptr)
+            return search;
+
+        const HWND root = progress_parent(parent);
+        return (root != nullptr && IsWindowVisible(root) && !IsIconic(root))
+            ? root : core_api::get_main_window();
+    }
+}
+
+bool utag_run_modal(threaded_process_callback::ptr task, unsigned flags, HWND parent, const char* title)
+{
+    const HWND root = progress_parent(parent);
+    progress_scope scope(progress_around(parent), title);
+
+    return threaded_process::g_run_modal(task, flags, root, title);
+}
+
+void utag_run_modeless(threaded_process_callback::ptr task, unsigned flags, HWND parent, const char* title)
+{
+    const HWND root = progress_parent(parent);
+    progress_scope scope(progress_around(parent), title);
+
+    threaded_process::g_run_modeless(task, flags, root, title);
+}
 
 const char* utag_default_playlist_name(utag_service service)
 {
@@ -517,7 +727,7 @@ std::string add_to_service_playlist(utag_service service,
     case utag_service::tunein:  name = g_cfg_playlist_tunein.get_ptr(); break;
     case utag_service::icecast: name = g_cfg_playlist_icecast.get_ptr(); break;
     case utag_service::rcast:   name = g_cfg_playlist_rcast.get_ptr(); break;
-    case utag_service::search_all: name = utag_default_playlist_name(service); break;
+    case utag_service::search_all: name = g_cfg_playlist_search_all.get_ptr(); break;
     default:                    name = g_cfg_playlist_radiobrowser.get_ptr(); break;
     }
 
@@ -586,14 +796,21 @@ std::string add_to_service_playlist(utag_service service,
 std::string add_to_new_folder_playlist(const std::wstring& folder,
     const std::vector<std::string>& createdPaths, HWND owner)
 {
+    const size_t slash = folder.find_last_of(L"\\/");
+    return add_to_new_playlist(
+        wide_to_utf8(slash == std::wstring::npos ? folder : folder.substr(slash + 1)),
+        createdPaths, owner);
+}
+
+std::string add_to_new_playlist(const std::string& requestedName,
+    const std::vector<std::string>& createdPaths, HWND owner)
+{
     if (createdPaths.empty())
         return {};
 
     try
     {
-        const size_t slash = folder.find_last_of(L"\\/");
-        const std::string playlistName = wide_to_utf8(
-            slash == std::wstring::npos ? folder : folder.substr(slash + 1));
+        const std::string playlistName = requestedName.empty() ? std::string("Imported stations") : requestedName;
 
         std::vector<pfc::string8> canonical;
         canonical.reserve(createdPaths.size());

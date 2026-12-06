@@ -113,6 +113,68 @@ static const GUID g_guid_cfg_playlist_rcast =
 
 cfg_string g_cfg_playlist_rcast(g_guid_cfg_playlist_rcast, "RCAST");
 
+// Playlist that receives every station imported from the "All" tab of the Search
+// window. {C27E8A15-3D96-4B04-A1F8-65B0D9E7234C}
+static const GUID g_guid_cfg_playlist_search_all =
+{ 0xc27e8a15, 0x3d96, 0x4b04, { 0xa1, 0xf8, 0x65, 0xb0, 0xd9, 0xe7, 0x23, 0x4c } };
+
+cfg_string g_cfg_playlist_search_all(g_guid_cfg_playlist_search_all, "Search all");
+
+// Playlist that receives the .utag files made with "Create utag files" and "Add
+// internet radio url and create utag". Empty means the default, "New utags".
+// {0AEFF2AA-234E-4589-B2EA-78265261D09E}
+static const GUID g_guid_cfg_playlist_new_utags =
+{ 0x0aeff2aa, 0x234e, 0x4589, { 0xb2, 0xea, 0x78, 0x26, 0x52, 0x61, 0xd0, 0x9e } };
+
+cfg_string g_cfg_playlist_new_utags(g_guid_cfg_playlist_new_utags, "New utags");
+
+// The "Import from..." commands (searches, presets such as a top 100) normally
+// create a new playlist named after the search. With this on they append to the
+// service's playlist set above (Radio Browser, TuneIn, Icecast, RCAST) instead.
+// {AEAF7266-3DC3-4DDE-B65C-83641F31A1F2}
+static const GUID g_guid_cfg_import_defined_playlists =
+{ 0xaeaf7266, 0x3dc3, 0x4dde, { 0xb6, 0x5c, 0x83, 0x64, 0x1f, 0x31, 0xa1, 0xf2 } };
+
+cfg_bool g_cfg_import_defined_playlists(g_guid_cfg_import_defined_playlists, false);
+
+// Column widths (pixels, comma separated) of the result table in the "All" tab of
+// the Search window, as last closed. Empty means the default widths.
+// {978D9400-4057-4C60-8C26-E350AFCF7BC5}
+static const GUID g_guid_cfg_search_all_columns =
+{ 0x978d9400, 0x4057, 0x4c60, { 0x8c, 0x26, 0xe3, 0x50, 0xaf, 0xcf, 0x7b, 0xc5 } };
+
+cfg_string g_cfg_search_all_columns(g_guid_cfg_search_all_columns, "");
+
+// Which directory check boxes of the "All" tab are ticked, as last closed:
+// bit 0 Radio Browser, 1 TuneIn, 2 Icecast, 3 RCAST. All four by default.
+// {DF56DE9E-23BE-4932-8D61-6315570D227F}
+static const GUID g_guid_cfg_search_all_services =
+{ 0xdf56de9e, 0x23be, 0x4932, { 0x8d, 0x61, 0x63, 0x15, 0x57, 0x0d, 0x22, 0x7f } };
+
+cfg_int g_cfg_search_all_services(g_guid_cfg_search_all_services, 15);
+
+// Column widths (pixels, comma separated) of the result table of each Search window
+// tab, as last closed. Empty means the default widths.
+// {C951809B-D80D-4596-A92B-1DFA5EBBCE87}
+static const GUID g_guid_cfg_rbb_columns =
+{ 0xc951809b, 0xd80d, 0x4596, { 0xa9, 0x2b, 0x1d, 0xfa, 0x5e, 0xbb, 0xce, 0x87 } };
+cfg_string g_cfg_rbb_columns(g_guid_cfg_rbb_columns, "");
+
+// {0251448D-F14E-4A81-A918-7C4210B1D6B2}
+static const GUID g_guid_cfg_tunein_columns =
+{ 0x0251448d, 0xf14e, 0x4a81, { 0xa9, 0x18, 0x7c, 0x42, 0x10, 0xb1, 0xd6, 0xb2 } };
+cfg_string g_cfg_tunein_columns(g_guid_cfg_tunein_columns, "");
+
+// {124D1C3A-385D-4C5C-9FF5-E0C5D2011C83}
+static const GUID g_guid_cfg_icecast_columns =
+{ 0x124d1c3a, 0x385d, 0x4c5c, { 0x9f, 0xf5, 0xe0, 0xc5, 0xd2, 0x01, 0x1c, 0x83 } };
+cfg_string g_cfg_icecast_columns(g_guid_cfg_icecast_columns, "");
+
+// {62EC1926-3DD4-4B3A-9006-11790F757F49}
+static const GUID g_guid_cfg_rcast_columns =
+{ 0x62ec1926, 0x3dd4, 0x4b3a, { 0x90, 0x06, 0x11, 0x79, 0x0f, 0x75, 0x7f, 0x49 } };
+cfg_string g_cfg_rcast_columns(g_guid_cfg_rcast_columns, "");
+
 // Move, copy and delete a station's logo image together with its .utag file
 // when foobar2000 (File Operations, Remove from disk) does that to the .utag.
 // {86953291-A2F5-4D4C-8603-AE4B4D121379}
@@ -138,3 +200,35 @@ bool relative_refs_enabled()
 {
     return g_cfg_relative_refs;
 }
+
+// Which user interface's colors and fonts the lists follow:
+// 0 automatic (from the main window), 1 Default UI, 2 Columns UI, 3 system.
+// {7D2A9F14-3B68-4C05-9E71-A4C80B53D6E2}
+static const GUID g_guid_cfg_theme_source =
+{ 0x7d2a9f14, 0x3b68, 0x4c05, { 0x9e, 0x71, 0xa4, 0xc8, 0x0b, 0x53, 0xd6, 0xe2 } };
+
+cfg_int g_cfg_theme_source(g_guid_cfg_theme_source, 0);
+
+// Size of the Search window (outer size in pixels, as last closed) and whether it
+// was maximized. Zero means "not stored yet": the window opens at its default size.
+// {A4D81E57-62B3-4C9F-8E10-3B7F5A92D6C1}
+static const GUID g_guid_cfg_search_width =
+{ 0xa4d81e57, 0x62b3, 0x4c9f, { 0x8e, 0x10, 0x3b, 0x7f, 0x5a, 0x92, 0xd6, 0xc1 } };
+// {1E95C3B8-7A40-4D26-B6F1-D08A2C47E953}
+static const GUID g_guid_cfg_search_height =
+{ 0x1e95c3b8, 0x7a40, 0x4d26, { 0xb6, 0xf1, 0xd0, 0x8a, 0x2c, 0x47, 0xe9, 0x53 } };
+// {83F2A6D4-0C71-4B5E-9A38-E5D14B60C7A2}
+static const GUID g_guid_cfg_search_maximized =
+{ 0x83f2a6d4, 0x0c71, 0x4b5e, { 0x9a, 0x38, 0xe5, 0xd1, 0x4b, 0x60, 0xc7, 0xa2 } };
+
+cfg_int g_cfg_search_width(g_guid_cfg_search_width, 0);
+cfg_int g_cfg_search_height(g_guid_cfg_search_height, 0);
+cfg_int g_cfg_search_maximized(g_guid_cfg_search_maximized, 0);
+
+// Download the Icecast directory in the background when foobar2000 starts, so the
+// Search window finds Icecast stations without waiting. Off by default.
+// {B91D4E62-0A57-4C3F-8D26-E7F5A1C30B84}
+static const GUID g_guid_cfg_icecast_preload =
+{ 0xb91d4e62, 0x0a57, 0x4c3f, { 0x8d, 0x26, 0xe7, 0xf5, 0xa1, 0xc3, 0x0b, 0x84 } };
+
+cfg_bool g_cfg_icecast_preload(g_guid_cfg_icecast_preload, false);

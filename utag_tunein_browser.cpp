@@ -1,6 +1,9 @@
 #include "utag_tunein.h"
+#include "utag_theme.h"
+#include "utag_listview.h"
 
 #include <algorithm>
+#include <map>
 #include <set>
 #include <vector>
 
@@ -23,6 +26,7 @@ namespace
     constexpr int kIdTbImport = 1306;
     constexpr int kIdTbMode = 1307;   // search type drop-down
     constexpr int kIdTbSearch = 1308; // inline search box (edit control)
+    constexpr int kIdTbLocations = 1309; // "Locations" button
 
     // Order of the entries in the search type drop-down.
     enum search_mode { mode_station = 0, mode_artist, mode_song, mode_recommend };
@@ -46,6 +50,9 @@ namespace
         std::string title;
         std::vector<tunein_entry> entries;
         bool fromSearchBox = false; // result of a search typed in the search box
+        utag_sort_state sort;       // column the stations are sorted by (header click)
+        std::string filter;         // lower-cased text of the search box; narrows the list
+        std::vector<size_t> view;   // row shown in the list -> index in `entries`
     };
 
     // The window is modeless: state lives on the heap, freed in WM_NCDESTROY.
@@ -53,9 +60,9 @@ namespace
     {
         fb2k::CCoreDarkModeHooks darkHooks;
         std::vector<tunein_level> stack; // [0] is the home level
+        bool ignoreBoxChange = false;    // set while the box is cleared by the code
+        std::map<std::string, std::string> locations; // guide id -> "City, Country"
     };
-
-    HWND g_tuneinBrowserWnd = nullptr; // the one open window, if any
 
     // ---- helpers -------------------------------------------------------------------
 
@@ -169,10 +176,53 @@ namespace
         }
     }
 
-    // Results are always listed ascending by name (case-insensitive). Section
-    // headings keep their place; the entries inside each section are sorted.
+    // The order of the Type column: stations, then other playable types (shows,
+    // topics...), then browse lines (categories), then anything else.
+    int kind_rank(const tunein_entry& e)
+    {
+        switch (e.kind)
+        {
+        case tunein_entry::kind_t::station:
+            return (e.item.empty() || e.item == "station") ? 0 : 1;
+        case tunein_entry::kind_t::link:
+            return 2;
+        default:
+            return 3;
+        }
+    }
+
+    // Results are listed by kind (stations, then browse lines), and ascending by name
+    // (case-insensitive) within each kind. A list without stations keeps its section
+    // headings in place and sorts the entries inside each section.
     void sort_entries(std::vector<tunein_entry>& entries)
     {
+        // A list that has stations in it is sorted as one list, so every station is
+        // above every browse line (the sections of such a list would otherwise each
+        // be sorted on their own, and stations and browse lines would alternate). The
+        // Type column still says what each row is, so the section titles are dropped.
+        const bool anyStation = std::any_of(entries.begin(), entries.end(),
+            [](const tunein_entry& e) { return e.kind == tunein_entry::kind_t::station; });
+
+        if (anyStation)
+        {
+            entries.erase(std::remove_if(entries.begin(), entries.end(),
+                              [](const tunein_entry& e)
+                              { return e.kind == tunein_entry::kind_t::header; }),
+                entries.end());
+
+            std::stable_sort(entries.begin(), entries.end(),
+                [](const tunein_entry& a, const tunein_entry& b)
+                {
+                    const int ra = kind_rank(a);
+                    const int rb = kind_rank(b);
+                    if (ra != rb)
+                        return ra < rb;
+
+                    return compare_names(a.name, b.name) < 0;
+                });
+            return;
+        }
+
         auto runStart = entries.begin();
 
         for (auto it = entries.begin();; ++it)
@@ -182,6 +232,11 @@ namespace
                 std::stable_sort(runStart, it,
                     [](const tunein_entry& a, const tunein_entry& b)
                     {
+                        const int ra = kind_rank(a);
+                        const int rb = kind_rank(b);
+                        if (ra != rb)
+                            return ra < rb;
+
                         return compare_names(a.name, b.name) < 0;
                     });
 
@@ -208,25 +263,73 @@ namespace
 
             try
             {
-                json response;
-                if (!tunein_fetch_json(m_url, abort, response, m_error))
-                    return;
+                // TuneIn returns a long list in pages (about 25 rows each); the last row of
+                // a page is a link with the key "nextStations". Follow those links so the
+                // whole list is shown, not just the first page. The link itself is not listed.
+                constexpr int kMaxPages = 40;
 
-                m_title = tunein_head_title(response);
+                std::string url = m_url;
+                std::set<std::string> seenPages;
+                std::set<std::string> seenStations;
 
-                const auto body = response.find("body");
-                if (body == response.end() || !body->is_array())
+                for (int page = 0; page < kMaxPages; ++page)
                 {
-                    m_error = "unexpected response";
-                    return;
+                    abort.check();
+
+                    json response;
+                    std::string error;
+                    if (!tunein_fetch_json(url, abort, response, error))
+                    {
+                        if (page == 0)
+                            m_error = error; // a later page failing keeps what was loaded
+                        break;
+                    }
+
+                    if (page == 0)
+                        m_title = tunein_head_title(response);
+
+                    const auto body = response.find("body");
+                    if (body == response.end() || !body->is_array())
+                    {
+                        if (page == 0)
+                            m_error = "unexpected response";
+                        break;
+                    }
+
+                    std::vector<tunein_entry> found;
+                    if (m_genres)
+                        tunein_parse_genres(*body, found);
+                    else
+                        tunein_parse_entries(*body, found);
+
+                    std::string nextUrl;
+                    for (auto& e : found)
+                    {
+                        if (e.key == "nextStations")
+                        {
+                            nextUrl = e.url;
+                            continue;
+                        }
+
+                        // The same station is not listed twice when pages overlap.
+                        if (e.kind == tunein_entry::kind_t::station && !e.guideId.empty() &&
+                            !seenStations.insert(e.guideId).second)
+                            continue;
+
+                        m_entries.push_back(std::move(e));
+                    }
+
+                    status.set_item(("Loading from TuneIn... " +
+                        std::to_string(m_entries.size()) + " entries").c_str());
+
+                    if (m_genres || nextUrl.empty() || !seenPages.insert(nextUrl).second)
+                        break;
+
+                    url = nextUrl;
                 }
 
-                if (m_genres)
-                    tunein_parse_genres(*body, m_entries);
-                else
-                    tunein_parse_entries(*body, m_entries);
-
-                sort_entries(m_entries);
+                if (m_error.empty())
+                    sort_entries(m_entries);
             }
             catch (const exception_aborted&)
             {
@@ -256,18 +359,201 @@ namespace
         std::vector<tunein_entry> m_entries;
     };
 
+    // ---- station locations ---------------------------------------------------------------
+    //
+    // A list from TuneIn does not say where a station is. Describe.ashx does, one
+    // station per request, so this is only done on request ("Locations" button).
+
+    class tunein_location_task : public threaded_process_callback
+    {
+    public:
+        explicit tunein_location_task(std::vector<std::string> ids) : m_ids(std::move(ids)) {}
+
+        void run(threaded_process_status& status, abort_callback& abort) override
+        {
+            try
+            {
+                for (size_t i = 0; i < m_ids.size(); ++i)
+                {
+                    abort.check();
+                    status.set_progress(i, m_ids.size());
+                    status.set_item(("Looking up station locations (" + std::to_string(i + 1) +
+                        " of " + std::to_string(m_ids.size()) + ")...").c_str());
+
+                    json response;
+                    std::string error;
+                    std::string location;
+
+                    if (tunein_fetch_json(
+                            tunein_url("Describe.ashx?id=" + percent_encode(m_ids[i]) +
+                                "&partnerId=1&render=json"),
+                            abort, response, error))
+                    {
+                        const auto body = response.find("body");
+                        if (body != response.end() && body->is_array())
+                        {
+                            for (const auto& item : *body)
+                            {
+                                if (!item.is_object())
+                                    continue;
+
+                                const json* source = &item;
+                                const auto nested = item.find("station");
+                                if (nested != item.end() && nested->is_object())
+                                    source = &(*nested);
+
+                                const auto it = source->find("location");
+                                if (it != source->end() && it->is_string())
+                                {
+                                    location = ti_trim(it->get<std::string>());
+                                    break;
+                                }
+                            }
+                        }
+                    }
+
+                    // An empty value is kept, so a station without a location is not asked again.
+                    m_result[m_ids[i]] = location;
+                }
+            }
+            catch (const exception_aborted&)
+            {
+                m_aborted = true; // keep what was found so far
+            }
+            catch (...)
+            {
+            }
+        }
+
+        void on_done(HWND, bool) override {}
+
+        std::map<std::string, std::string> take_result() { return std::move(m_result); }
+
+    private:
+        std::vector<std::string> m_ids;
+        std::map<std::string, std::string> m_result;
+        bool m_aborted = false;
+    };
+
     // ---- list handling -----------------------------------------------------------------------
+
+    // The columns of a row: the text shown for it, and what kind of entry it is.
+    std::string location_of(const tunein_entry& e, const std::map<std::string, std::string>& locations)
+    {
+        const auto it = locations.find(e.guideId);
+        return it == locations.end() ? std::string() : it->second;
+    }
+
+    std::vector<std::wstring> entry_cells(const tunein_entry& e,
+        const std::map<std::string, std::string>& locations)
+    {
+        if (e.kind == tunein_entry::kind_t::station)
+        {
+            const std::string type = e.item.empty() ? std::string("station") : e.item;
+            const std::string bitrate = e.bitrate.empty() || e.bitrate == "0"
+                ? std::string() : e.bitrate + " kbps";
+            const std::string reliability = e.reliability.empty() ? std::string() : e.reliability + "%";
+
+            return { to_wide_safe(e.name), to_wide_safe(type), to_wide_safe(e.formats),
+                to_wide_safe(bitrate), to_wide_safe(reliability),
+                to_wide_safe(location_of(e, locations)), to_wide_safe(e.playing) };
+        }
+
+        return { to_wide_safe(e.label), to_wide_safe(e.kind == tunein_entry::kind_t::link
+            ? std::string("browse") : std::string()) };
+    }
+
+    // The text of the Type column for a station.
+    std::string entry_type(const tunein_entry& e)
+    {
+        return e.item.empty() ? std::string("station") : e.item;
+    }
+
+    // Numbers compare as numbers; unknown (empty) values come first when ascending.
+    int compare_numbers(const std::string& a, const std::string& b)
+    {
+        const long x = std::atol(a.c_str());
+        const long y = std::atol(b.c_str());
+        return x < y ? -1 : (x > y ? 1 : 0);
+    }
+
+    int compare_entries(const tunein_entry& a, const tunein_entry& b, int column,
+        const std::map<std::string, std::string>& locations)
+    {
+        switch (column)
+        {
+        case 1: return compare_names(entry_type(a), entry_type(b));
+        case 2: return compare_names(a.formats, b.formats);
+        case 3: return compare_numbers(a.bitrate, b.bitrate);
+        case 4: return compare_numbers(a.reliability, b.reliability);
+        case 5: return compare_names(location_of(a, locations), location_of(b, locations));
+        case 6: return compare_names(a.playing, b.playing);
+        default: return compare_names(a.name.empty() ? a.label : a.name,
+                                      b.name.empty() ? b.label : b.name);
+        }
+    }
+
+    // Works out which entries the list shows. With text in the box, stations and
+    // categories that contain every word are kept; a section title stays only while
+    // something under it matches. Notes and commands are hidden.
+    std::string entry_haystack(const tunein_entry& e,
+        const std::map<std::string, std::string>& locations)
+    {
+        return lowercase_ascii(e.label + " " + e.formats + " " + e.playing + " " +
+            location_of(e, locations));
+    }
+
+    void rebuild_view(tunein_level& level, const std::map<std::string, std::string>& locations)
+    {
+        level.view.clear();
+        const std::vector<std::string> terms = utag_filter_terms(level.filter);
+
+        if (terms.empty())
+        {
+            for (size_t i = 0; i < level.entries.size(); ++i)
+                level.view.push_back(i);
+            return;
+        }
+
+        size_t pendingHeader = static_cast<size_t>(-1);
+
+        for (size_t i = 0; i < level.entries.size(); ++i)
+        {
+            const tunein_entry& e = level.entries[i];
+
+            if (e.kind == tunein_entry::kind_t::header)
+            {
+                pendingHeader = i;
+                continue;
+            }
+
+            if ((e.kind != tunein_entry::kind_t::station &&
+                    e.kind != tunein_entry::kind_t::link) ||
+                !utag_filter_match(entry_haystack(e, locations), terms))
+                continue;
+
+            if (pendingHeader != static_cast<size_t>(-1))
+            {
+                level.view.push_back(pendingHeader);
+                pendingHeader = static_cast<size_t>(-1);
+            }
+
+            level.view.push_back(i);
+        }
+    }
 
     void refresh(HWND dlg, tunein_browser_state& state)
     {
         const HWND list = GetDlgItem(dlg, kIdTbList);
-        const tunein_level& level = state.stack.back();
+        tunein_level& level = state.stack.back();
+
+        rebuild_view(level, state.locations);
 
         SendMessageW(list, WM_SETREDRAW, FALSE, 0);
-        SendMessageW(list, LB_RESETCONTENT, 0, 0);
-        for (const auto& e : level.entries)
-            SendMessageW(list, LB_ADDSTRING, 0,
-                reinterpret_cast<LPARAM>(to_wide_safe(e.label).c_str()));
+        utag_listview_clear(list);
+        for (const size_t i : level.view)
+            utag_listview_append(list, entry_cells(level.entries[i], state.locations));
+        utag_listview_show_sort(list, level.sort);
         SendMessageW(list, WM_SETREDRAW, TRUE, 0);
         InvalidateRect(list, nullptr, TRUE);
 
@@ -281,25 +567,69 @@ namespace
         EnableWindow(GetDlgItem(dlg, kIdTbHome), canGoBack);
     }
 
-    std::vector<int> selected_indices(HWND dlg)
+    // Indexes into level.entries of the selected rows (the list may be filtered).
+    std::vector<int> selected_indices(HWND dlg, const tunein_browser_state& state)
     {
-        const HWND list = GetDlgItem(dlg, kIdTbList);
+        const tunein_level& level = state.stack.back();
         std::vector<int> result;
 
-        const LRESULT count = SendMessageW(list, LB_GETSELCOUNT, 0, 0);
-        if (count == LB_ERR || count <= 0)
-            return result;
-
-        result.resize(static_cast<size_t>(count));
-        const LRESULT got = SendMessageW(list, LB_GETSELITEMS,
-            static_cast<WPARAM>(result.size()), reinterpret_cast<LPARAM>(result.data()));
-
-        if (got == LB_ERR)
-            result.clear();
-        else
-            result.resize(static_cast<size_t>(got));
+        for (const int row : utag_listview_selected(GetDlgItem(dlg, kIdTbList)))
+        {
+            if (row >= 0 && static_cast<size_t>(row) < level.view.size())
+                result.push_back(static_cast<int>(level.view[static_cast<size_t>(row)]));
+        }
 
         return result;
+    }
+
+    // Empties the box without triggering the live filter. Called when a list is
+    // opened or left, so the text typed for one list never filters another.
+    void clear_search_box(HWND dlg, tunein_browser_state& state)
+    {
+        state.ignoreBoxChange = true;
+        SetDlgItemTextW(dlg, kIdTbSearch, L"");
+        state.ignoreBoxChange = false;
+        state.stack.back().filter.clear();
+    }
+
+    // Header click: sort the stations of this list by that column (again: reverse).
+    // Categories (browse lines), titles and notes stay where they are; the selection
+    // moves with its rows.
+    void sort_by_column(HWND dlg, tunein_browser_state& state, int column)
+    {
+        tunein_level& level = state.stack.back();
+
+        const auto isStation = [](const tunein_entry& e)
+        {
+            return e.kind == tunein_entry::kind_t::station;
+        };
+
+        if (column < 0 || column > 6 ||
+            std::count_if(level.entries.begin(), level.entries.end(), isStation) < 2)
+            return;
+
+        const std::vector<int> selected = selected_indices(dlg, state);
+
+        utag_sort_click(level.sort, column);
+        const std::vector<size_t> order =
+            utag_sort_rows(level.entries, level.sort, isStation,
+                [&](const tunein_entry& x, const tunein_entry& y, int col)
+                { return compare_entries(x, y, col, state.locations); });
+
+        std::vector<size_t> newIndex(order.size());
+        for (size_t n = 0; n < order.size(); ++n)
+            newIndex[order[n]] = n;
+
+        std::vector<int> moved;
+        for (const int row : selected)
+        {
+            if (row >= 0 && static_cast<size_t>(row) < newIndex.size())
+                moved.push_back(static_cast<int>(newIndex[static_cast<size_t>(row)]));
+        }
+
+        refresh(dlg, state);
+        utag_listview_select(GetDlgItem(dlg, kIdTbList),
+            utag_rows_of_entries(state.stack.back().view, moved));
     }
 
     // Loads `url` (modal progress window, abortable) and opens it as a new level.
@@ -312,7 +642,7 @@ namespace
             new service_impl_t<tunein_level_task>(url, genres);
 
         // flag_show_delayed: the progress window only appears if loading is slow.
-        const bool completed = threaded_process::g_run_modal(
+        const bool completed = utag_run_modal(
             task,
             threaded_process::flag_show_abort | threaded_process::flag_show_delayed,
             dlg,
@@ -347,6 +677,7 @@ namespace
         }
 
         state.stack.push_back(std::move(level));
+        clear_search_box(dlg, state);
         refresh(dlg, state);
         set_status(dlg, std::to_string(state.stack.back().entries.size()) + " entries.");
         return true;
@@ -397,7 +728,7 @@ namespace
         case mode_artist:    return L"Artist name, then press Enter";
         case mode_song:      return L"Song title, then press Enter";
         case mode_recommend: return L"Up to 10 artists separated by commas, then press Enter";
-        default:             return L"Station name, then press Enter";
+        default:             return L"Type to filter this list, or press Enter to search TuneIn";
         }
     }
 
@@ -416,6 +747,34 @@ namespace
         SetFocus(GetDlgItem(dlg, kIdTbSearch));
         SendDlgItemMessageW(dlg, kIdTbSearch, EM_SETSEL, 0, -1);
         set_status(dlg, "Type in the search box and press Enter.");
+    }
+
+    // Live filter: with the "station" search type selected, the box narrows the
+    // list being shown. The other search types are queries, so they never filter.
+    // The home list has nothing to filter.
+    void apply_filter(HWND dlg, tunein_browser_state& state)
+    {
+        if (state.stack.size() < 2)
+            return;
+
+        tunein_level& level = state.stack.back();
+        const LRESULT sel = SendDlgItemMessageW(dlg, kIdTbMode, CB_GETCURSEL, 0, 0);
+        const bool stationMode = sel == CB_ERR || static_cast<int>(sel) == mode_station;
+        const std::string text = stationMode ? lowercase_ascii(read_search_box(dlg)) : std::string();
+        if (text == level.filter)
+            return;
+
+        const std::vector<int> selected = selected_indices(dlg, state); // entry indexes
+        level.filter = text;
+        refresh(dlg, state);
+        utag_listview_select(GetDlgItem(dlg, kIdTbList),
+            utag_rows_of_entries(level.view, selected));
+
+        if (text.empty())
+            set_status(dlg, std::to_string(level.entries.size()) + " entries.");
+        else
+            set_status(dlg, std::to_string(level.view.size()) +
+                " rows match. Press Enter to search TuneIn instead.");
     }
 
     // Runs the search typed in the box, using the selected search type.
@@ -552,6 +911,60 @@ namespace
         }
     }
 
+    // "Locations" button: looks up where the listed stations are (one request each)
+    // and fills the Location column. Stations already looked up are skipped.
+    void lookup_locations(HWND dlg, tunein_browser_state& state)
+    {
+        constexpr size_t kMaxLookups = 200;
+
+        tunein_level& level = state.stack.back();
+        std::vector<std::string> ids;
+
+        for (const size_t i : level.view)
+        {
+            const tunein_entry& e = level.entries[i];
+            if (e.kind != tunein_entry::kind_t::station || e.guideId.empty() ||
+                state.locations.count(e.guideId) != 0)
+                continue;
+
+            if (std::find(ids.begin(), ids.end(), e.guideId) == ids.end())
+                ids.push_back(e.guideId);
+        }
+
+        if (ids.empty())
+        {
+            set_status(dlg, "No stations to look up here (or they were already looked up).");
+            return;
+        }
+
+        const bool capped = ids.size() > kMaxLookups;
+        if (capped)
+            ids.resize(kMaxLookups);
+
+        service_ptr_t<tunein_location_task> task = new service_impl_t<tunein_location_task>(ids);
+
+        utag_run_modal(
+            task,
+            threaded_process::flag_show_abort | threaded_process::flag_show_progress,
+            dlg,
+            "Looking up station locations...");
+
+        if (!IsWindow(dlg))
+            return;
+
+        for (auto& kv : task->take_result())
+            state.locations[kv.first] = std::move(kv.second);
+
+        const std::vector<int> selected = selected_indices(dlg, state);
+        refresh(dlg, state);
+        utag_listview_select(GetDlgItem(dlg, kIdTbList),
+            utag_rows_of_entries(state.stack.back().view, selected));
+
+        set_status(dlg, capped
+            ? "Looked up the first 200 stations; filter the list or press Locations again for more."
+            : "Locations added.");
+    }
+
     void import_selected(HWND dlg, tunein_browser_state& state)
     {
         const tunein_level& level = state.stack.back();
@@ -559,7 +972,7 @@ namespace
         std::vector<tunein_candidate> candidates;
         std::set<std::string> seen;
 
-        for (const int index : selected_indices(dlg))
+        for (const int index : selected_indices(dlg, state))
         {
             if (index < 0 || static_cast<size_t>(index) >= level.entries.size())
                 continue;
@@ -599,7 +1012,7 @@ namespace
 
     void open_selected(HWND dlg, tunein_browser_state& state)
     {
-        const std::vector<int> selected = selected_indices(dlg);
+        const std::vector<int> selected = selected_indices(dlg, state);
         const tunein_level& level = state.stack.back();
 
         if (selected.empty() || selected[0] < 0 ||
@@ -647,7 +1060,16 @@ namespace
             SetWindowLongPtrW(dlg, DWLP_USER, lp);
 
             state->darkHooks.AddDialogWithControls(dlg);
-            modeless_dialog_manager::g_add(dlg); // Tab / Enter / Esc keys
+            {
+                // The result table: columns like the All tab, in the UI's colors and font.
+                static const utag_lv_column columns[] = {
+                    { L"Name", 170, false }, { L"Type", 44, false }, { L"Format", 40, false },
+                    { L"Bitrate", 46, true }, { L"Reliability", 50, true },
+                    { L"Location", 90, false }, { L"Now playing", 130, false }
+                };
+                utag_listview_create(dlg, kIdTbList, 8, 37, 504, 153, columns, _countof(columns),
+                    g_cfg_tunein_columns.get_ptr());
+            }
 
             tunein_level home;
             home.title = "TuneIn";
@@ -675,12 +1097,20 @@ namespace
             if (id == kIdTbMode)
             {
                 if (code == CBN_SELCHANGE)
+                {
                     update_search_hint(dlg);
+                    apply_filter(dlg, *state); // only the station type filters
+                }
                 return TRUE;
             }
 
             if (id == kIdTbSearch)
-                return TRUE; // typing only; the search runs on Enter
+            {
+                // Typing narrows the list; the TuneIn search still runs on Enter.
+                if (code == EN_CHANGE && !state->ignoreBoxChange)
+                    apply_filter(dlg, *state);
+                return TRUE;
+            }
 
             {
                 const bool inSearch = GetFocus() == GetDlgItem(dlg, kIdTbSearch);
@@ -698,7 +1128,7 @@ namespace
 
             if (id == IDCANCEL)
             {
-                DestroyWindow(dlg);
+                utag_search_window_close(dlg);
                 return TRUE;
             }
 
@@ -711,6 +1141,7 @@ namespace
             if (id == kIdTbBack && state->stack.size() > 1)
             {
                 state->stack.pop_back();
+                clear_search_box(dlg, *state);
                 refresh(dlg, *state);
                 set_status(dlg, "");
                 return TRUE;
@@ -719,6 +1150,7 @@ namespace
             if (id == kIdTbHome && state->stack.size() > 1)
             {
                 state->stack.resize(1);
+                clear_search_box(dlg, *state);
                 refresh(dlg, *state);
                 set_status(dlg, "");
                 return TRUE;
@@ -730,18 +1162,44 @@ namespace
                 return TRUE;
             }
 
+            if (id == kIdTbLocations)
+            {
+                lookup_locations(dlg, *state);
+                return TRUE;
+            }
+
             break;
         }
 
-        case WM_CLOSE:
-            DestroyWindow(dlg);
-            return TRUE;
+        case WM_NOTIFY:
+        {
+            // Double-click on a row: the same as Open / Import selected.
+            const NMHDR* notification = reinterpret_cast<const NMHDR*>(lp);
+            if (notification != nullptr && notification->idFrom == kIdTbList &&
+                notification->code == NM_DBLCLK)
+            {
+                SendMessageW(dlg, WM_COMMAND, MAKEWPARAM(IDOK, 0), 0);
+                return TRUE;
+            }
+            if (notification != nullptr && state != nullptr &&
+                notification->idFrom == kIdTbList && notification->code == LVN_COLUMNCLICK)
+            {
+                sort_by_column(dlg, *state, reinterpret_cast<const NMLISTVIEW*>(lp)->iSubItem);
+                return TRUE;
+            }
+            break;
+        }
+
+        case WM_DESTROY:
+        {
+            const std::string widths = utag_listview_widths_text(GetDlgItem(dlg, kIdTbList));
+            if (!widths.empty())
+                g_cfg_tunein_columns.set_string(widths.c_str());
+            break;
+        }
 
         case WM_NCDESTROY:
-            modeless_dialog_manager::g_remove(dlg);
             SetWindowLongPtrW(dlg, DWLP_USER, 0);
-            if (g_tuneinBrowserWnd == dlg)
-                g_tuneinBrowserWnd = nullptr;
             delete state;
             break;
 
@@ -752,56 +1210,44 @@ namespace
         return FALSE;
     }
 
-    // Opens the (modeless) window, or brings the open one to the front.
-    void open_tunein_browser(HWND owner)
+    // Creates the TuneIn pane: a child dialog of the unified Search window.
+    HWND create_tunein_pane(HWND parent)
     {
-        if (g_tuneinBrowserWnd != nullptr && IsWindow(g_tuneinBrowserWnd))
-        {
-            ShowWindow(g_tuneinBrowserWnd, SW_RESTORE);
-            SetForegroundWindow(g_tuneinBrowserWnd);
-            return;
-        }
-
         constexpr WORD kButton = 0x0080, kEdit = 0x0081, kStatic = 0x0082, kListBox = 0x0083, kComboBox = 0x0085;
 
         dialog_template t;
-        t.begin(WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME | DS_CENTER,
-            0, 0, 320, 232, L"Browse TuneIn", L"Segoe UI", 8);
+        t.begin(WS_CHILD | DS_CONTROL,
+            0, 0, kUtagPaneWidth, kUtagPaneHeight, L"", L"Segoe UI", 8);
 
-        t.item(kStatic, SS_LEFT, 8, 6, 304, 10, kIdTbTitle, L"");
+        t.item(kStatic, SS_LEFT, 8, 6, 504, 10, kIdTbTitle, L"");
         t.item(kComboBox, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP,
             8, 20, 62, 60, kIdTbMode, L"");
         t.item(kEdit, ES_AUTOHSCROLL | WS_BORDER | WS_TABSTOP,
-            74, 20, 238, 13, kIdTbSearch, L"");
-        t.item(kListBox,
-            LBS_EXTENDEDSEL | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | WS_VSCROLL | WS_BORDER | WS_TABSTOP,
-            8, 37, 304, 153, kIdTbList, L"");
-        t.item(kStatic, SS_LEFT, 8, 194, 304, 10, kIdTbStatus, L"");
+            74, 20, 438, 13, kIdTbSearch, L"");
+        t.item(kStatic, SS_LEFT, 8, 194, 504, 10, kIdTbStatus, L"");
 
         t.item(kButton, BS_PUSHBUTTON | WS_TABSTOP, 8, 212, 40, 14, kIdTbHome, L"Home");
         t.item(kButton, BS_PUSHBUTTON | WS_TABSTOP, 52, 212, 40, 14, kIdTbBack, L"< Back");
-        t.item(kButton, BS_DEFPUSHBUTTON | WS_TABSTOP, 96, 212, 40, 14, IDOK, L"Open");
+        t.item(kButton, BS_PUSHBUTTON | WS_TABSTOP, 96, 212, 40, 14, IDOK, L"Open");
         t.item(kButton, BS_PUSHBUTTON | WS_TABSTOP, 140, 212, 80, 14, kIdTbImport, L"Import selected");
-        t.item(kButton, BS_PUSHBUTTON | WS_TABSTOP, 262, 212, 50, 14, IDCANCEL, L"Close");
+        t.item(kButton, BS_PUSHBUTTON | WS_TABSTOP, 224, 212, 60, 14, kIdTbLocations, L"Locations");
 
         auto* state = new tunein_browser_state;
         const HWND dlg = CreateDialogIndirectParamW(
-            core_api::get_my_instance(), t.data(), owner,
+            core_api::get_my_instance(), t.data(), parent,
             tunein_browser_proc, reinterpret_cast<LPARAM>(state));
 
         if (dlg == nullptr)
         {
             delete state;
-            return;
+            return nullptr;
         }
 
-        g_tuneinBrowserWnd = dlg;
-        ShowWindow(dlg, SW_SHOW);
-        SetForegroundWindow(dlg);
+        return dlg;
     }
 }
 
-void utag_open_tunein_browser(HWND owner)
+HWND utag_create_tunein_pane(HWND parent)
 {
-    open_tunein_browser(owner);
+    return create_tunein_pane(parent);
 }
