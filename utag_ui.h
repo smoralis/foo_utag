@@ -96,6 +96,24 @@ HWND utag_search_pane_create(int index, HWND parent);
 // window of its own to close, and the root window is foobar2000's main window.
 constexpr const wchar_t* kUtagPanelHostProp = L"foo_utag_panel_host";
 
+// Settings a pane remembers between sessions. The Search window and the Search panel each
+// have their own, so changing a column width in one does not change the other. A panel
+// that has not saved anything yet starts from the window's settings.
+enum class utag_pane_columns
+{
+    all,
+    radio_browser,
+    tunein,
+    icecast,
+    rcast
+};
+
+bool utag_pane_in_panel(HWND pane);
+const char* utag_pane_columns_load(HWND pane, utag_pane_columns which);
+void utag_pane_columns_save(HWND pane, utag_pane_columns which, const char* widths);
+int utag_pane_services_load(HWND pane);          // ticked directories of the All tab (bit mask)
+void utag_pane_services_save(HWND pane, int services);
+
 // The Search window if it is open, visible and not minimized; otherwise null.
 HWND utag_search_window_handle();
 

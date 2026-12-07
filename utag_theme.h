@@ -578,11 +578,18 @@ namespace utag_theme_detail
         SetBkMode(dc, TRANSPARENT);
         SetTextColor(dc, selected ? theme.selectionText : theme.text);
 
+        // Numbers (bitrate, clicks, votes, reliability) are right-aligned columns.
+        LVCOLUMNW columnInfo = {};
+        columnInfo.mask = LVCF_FMT;
+        const bool alignRight = ListView_GetColumn(list, column, &columnInfo) &&
+            (columnInfo.fmt & LVCFMT_JUSTIFYMASK) == LVCFMT_RIGHT;
+
         RECT textRect = rc;
         textRect.left += 6;
         textRect.right -= 4;
         DrawTextW(dc, text, -1, &textRect,
-            DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+            (alignRight ? DT_RIGHT : DT_LEFT) |
+            DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
 
         if (old != nullptr)
             SelectObject(dc, old);

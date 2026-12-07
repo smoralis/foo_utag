@@ -175,6 +175,40 @@ static const GUID g_guid_cfg_rcast_columns =
 { 0x62ec1926, 0x3dd4, 0x4b3a, { 0x90, 0x06, 0x11, 0x79, 0x0f, 0x75, 0x7f, 0x49 } };
 cfg_string g_cfg_rcast_columns(g_guid_cfg_rcast_columns, "");
 
+// The Search panel (Default UI element / Columns UI panel) keeps its own copy of the
+// settings the Search window keeps, so the two do not overwrite each other: the
+// column widths of each tab and the ticked directories of the All tab. Empty (or
+// -1) means the panel has none yet and starts from the window's.
+// {A8191A76-76D2-4E0F-8AD3-F92CDA75521D}
+static const GUID g_guid_cfg_panel_all_columns =
+{ 0xa8191a76, 0x76d2, 0x4e0f, { 0x8a, 0xd3, 0xf9, 0x2c, 0xda, 0x75, 0x52, 0x1d } };
+cfg_string g_cfg_panel_all_columns(g_guid_cfg_panel_all_columns, "");
+
+// {1ADE25E0-B669-4DFF-8186-E879F97ADE94}
+static const GUID g_guid_cfg_panel_rbb_columns =
+{ 0x1ade25e0, 0xb669, 0x4dff, { 0x81, 0x86, 0xe8, 0x79, 0xf9, 0x7a, 0xde, 0x94 } };
+cfg_string g_cfg_panel_rbb_columns(g_guid_cfg_panel_rbb_columns, "");
+
+// {64B88C2E-B31F-405A-96D9-6697C0A8EFF5}
+static const GUID g_guid_cfg_panel_tunein_columns =
+{ 0x64b88c2e, 0xb31f, 0x405a, { 0x96, 0xd9, 0x66, 0x97, 0xc0, 0xa8, 0xef, 0xf5 } };
+cfg_string g_cfg_panel_tunein_columns(g_guid_cfg_panel_tunein_columns, "");
+
+// {921B462E-0663-435B-9B7E-E043349789E1}
+static const GUID g_guid_cfg_panel_icecast_columns =
+{ 0x921b462e, 0x0663, 0x435b, { 0x9b, 0x7e, 0xe0, 0x43, 0x34, 0x97, 0x89, 0xe1 } };
+cfg_string g_cfg_panel_icecast_columns(g_guid_cfg_panel_icecast_columns, "");
+
+// {977DCACE-0AE8-435B-93D9-79D4FFEA6590}
+static const GUID g_guid_cfg_panel_rcast_columns =
+{ 0x977dcace, 0x0ae8, 0x435b, { 0x93, 0xd9, 0x79, 0xd4, 0xff, 0xea, 0x65, 0x90 } };
+cfg_string g_cfg_panel_rcast_columns(g_guid_cfg_panel_rcast_columns, "");
+
+// {A9BDF191-5C97-4881-BA2F-25FBA9BC69BC}
+static const GUID g_guid_cfg_panel_search_all_services =
+{ 0xa9bdf191, 0x5c97, 0x4881, { 0xba, 0x2f, 0x25, 0xfb, 0xa9, 0xbc, 0x69, 0xbc } };
+cfg_int g_cfg_panel_search_all_services(g_guid_cfg_panel_search_all_services, -1);
+
 // Move, copy and delete a station's logo image together with its .utag file
 // when foobar2000 (File Operations, Remove from disk) does that to the .utag.
 // {86953291-A2F5-4D4C-8603-AE4B4D121379}

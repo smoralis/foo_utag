@@ -69,6 +69,12 @@ extern cfg_string g_cfg_tunein_columns;
 extern cfg_string g_cfg_icecast_columns;
 extern cfg_string g_cfg_rcast_columns;
 extern cfg_int g_cfg_search_all_services;
+extern cfg_string g_cfg_panel_all_columns;
+extern cfg_string g_cfg_panel_rbb_columns;
+extern cfg_string g_cfg_panel_tunein_columns;
+extern cfg_string g_cfg_panel_icecast_columns;
+extern cfg_string g_cfg_panel_rcast_columns;
+extern cfg_int g_cfg_panel_search_all_services;
 
 bool handoff_enabled();
 bool favicon_download_enabled();

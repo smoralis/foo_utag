@@ -278,6 +278,26 @@ namespace
         return name.empty() ? station_text(station, "countrycode") : name;
     }
 
+    // A whole-number field of a station (clickcount, votes); `shown` tells whether the
+    // station has the field at all, so a missing value is left empty rather than 0.
+    long long station_count(const json& station, const char* key, bool* shown = nullptr)
+    {
+        const auto it = station.find(key);
+        const bool ok = it != station.end() && it->is_number();
+
+        if (shown != nullptr)
+            *shown = ok;
+
+        return ok ? static_cast<long long>(it->get<double>()) : 0;
+    }
+
+    std::wstring count_text(const json& station, const char* key)
+    {
+        bool shown = false;
+        const long long value = station_count(station, key, &shown);
+        return shown ? std::to_wstring(value) : std::wstring();
+    }
+
     // The columns of a row: a station fills them all; a menu line, section title or
     // note only has its text in the first one.
     std::vector<std::wstring> entry_cells(const browse_entry& e)
@@ -296,6 +316,8 @@ namespace
             to_wide_safe(station_text(station, "name")),
             to_wide_safe(station_text(station, "codec")),
             to_wide_safe(bitrate),
+            count_text(station, "clickcount"),
+            count_text(station, "votes"),
             to_wide_safe(station_country(station)),
             to_wide_safe(station_text(station, "tags"))
         };
@@ -319,8 +341,20 @@ namespace
             const double y = station_bitrate(b.station);
             return x < y ? -1 : (x > y ? 1 : 0);
         }
-        case 3: return compare_names(station_country(a.station), station_country(b.station));
-        case 4: return compare_names(station_text(a.station, "tags"), station_text(b.station, "tags"));
+        case 3: // clicks
+        {
+            const long long x = station_count(a.station, "clickcount");
+            const long long y = station_count(b.station, "clickcount");
+            return x < y ? -1 : (x > y ? 1 : 0);
+        }
+        case 4: // votes
+        {
+            const long long x = station_count(a.station, "votes");
+            const long long y = station_count(b.station, "votes");
+            return x < y ? -1 : (x > y ? 1 : 0);
+        }
+        case 5: return compare_names(station_country(a.station), station_country(b.station));
+        case 6: return compare_names(station_text(a.station, "tags"), station_text(b.station, "tags"));
         default: return 0;
         }
     }
@@ -705,11 +739,12 @@ namespace
             {
                 // The result table: columns like the All tab, in the UI's colors and font.
                 static const utag_lv_column columns[] = {
-                    { L"Name", 200, false }, { L"Codec", 46, false }, { L"Bitrate", 50, true },
-                    { L"Country", 80, false }, { L"Tags", 150, false }
+                    { L"Name", 170, false }, { L"Codec", 40, false }, { L"Bitrate", 46, true },
+                    { L"Clicks", 40, true }, { L"Votes", 36, true },
+                    { L"Country", 70, false }, { L"Tags", 120, false }
                 };
                 utag_listview_create(dlg, kIdRbbList, 8, 37, 504, 153, columns, _countof(columns),
-                    g_cfg_rbb_columns.get_ptr());
+                    utag_pane_columns_load(dlg, utag_pane_columns::radio_browser));
             }
 
             browse_level home;
@@ -817,7 +852,7 @@ namespace
         {
             const std::string widths = utag_listview_widths_text(GetDlgItem(dlg, kIdRbbList));
             if (!widths.empty())
-                g_cfg_rbb_columns.set_string(widths.c_str());
+                utag_pane_columns_save(dlg, utag_pane_columns::radio_browser, widths.c_str());
             break;
         }
 

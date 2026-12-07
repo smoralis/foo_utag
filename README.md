@@ -359,7 +359,7 @@ Choose **File → Utag Input → Search Directories...** to open one window with
 | **Icecast** | Browse the Icecast directory. |
 | **RCAST** | Search and browse RCAST. |
 
-Each tab displays a station list with columns appropriate to its directory. Double-click a row to open it or import it. A tab is built, and its directory loaded, the first time you open it.
+Each tab displays a station list with columns appropriate to its directory. The Radio Browser tab shows name, codec, bitrate, clicks, votes, country and tags, and number columns (bitrate, clicks, votes and TuneIn's reliability) are right-aligned. Double-click a row to open it or import it. A tab is built, and its directory loaded, the first time you open it.
 
 The window stays open while you continue using foobar2000. Imports and directory loading run in the background. Progress windows are centred over the Search window.
 
@@ -435,7 +435,7 @@ The Radio Browser, TuneIn, Icecast and RCAST tabs use the browsing and import be
 The Search interface can also be added to your foobar2000 layout.
 
 - **Default UI:** enable **Layout → Enable layout editing mode**, then add **Utag Search Directories** from the **Utility** category.
-- **Columns UI:** add **Utag Search Directories** from the **Panels** category in **Preferences → Display → Columns UI → Layout**.
+- **Columns UI:** add **Utag Search Directories** from the **Panels** category in **Preferences → Display → Columns UI → Layout**. This panel is only built when the Columns UI SDK header `columns_ui-sdk/ui_extension.h` is found at build time (see [Building from source](#building-from-source)).
 
 The panel has the same five tabs, lists and import behaviour as the Search window. Its size is controlled by the layout. The selected tab is saved.
 
@@ -443,6 +443,7 @@ Differences from the window:
 
 - The panel has no **Close** button.
 - **Esc** only clears the search box.
+- The panel remembers its own column widths and, in the **All** tab, its own ticked directories, separate from the window's. A panel that has not saved anything yet starts from the window's. All panels share one set of these settings.
 - The panel and window can be open at the same time.
 - You can add more than one panel.
 
@@ -701,6 +702,7 @@ The source includes or uses:
 - `nlohmann/json.hpp`
 - Windows SDK headers and libraries, including `Ole32.lib`, `Shell32.lib` and `Urlmon.lib`
 - `UxTheme.lib` and `Gdi32.lib` for the preferences page (linked through `#pragma comment`)
+- Optional: the Columns UI SDK. Add the folder that contains `columns_ui-sdk` to the include path and build the SDK into the component. The component uses `columns_ui-sdk/colours.h` and `columns_ui-sdk/fonts.h` for Columns UI colours and fonts, and `columns_ui-sdk/ui_extension.h` for the Columns UI panel. Define `UTAG_NO_CUI_SDK` to build without Columns UI support; the Default UI element is still built, and a Columns UI setup falls back to the system colours.
 
 The station-name lookup and Radio Browser and TuneIn features use the SDK `http_client` service. The SDK version must provide it.
 

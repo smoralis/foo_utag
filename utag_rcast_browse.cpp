@@ -691,7 +691,7 @@ namespace
     INT_PTR CALLBACK proc(HWND w, UINT m, WPARAM p, LPARAM lp) {
         auto* st = (rcast_state*)GetWindowLongPtrW(w, DWLP_USER);
         switch (m) {
-        case WM_INITDIALOG: st = (rcast_state*)lp; SetWindowLongPtrW(w, DWLP_USER, lp); st->darkHooks.AddDialogWithControls(w); { static const utag_lv_column columns[] = { { L"Station", 260, false }, { L"Genre", 120, false }, { L"Page", 120, false } }; utag_listview_create(w, kIdRList, 8, 37, 504, 153, columns, _countof(columns), g_cfg_rcast_columns.get_ptr()); } SendDlgItemMessageW(w, kIdRSearch, EM_SETCUEBANNER, TRUE, (LPARAM)L"Press Enter to search the whole RCAST directory; typing also narrows the list"); return FALSE;
+        case WM_INITDIALOG: st = (rcast_state*)lp; SetWindowLongPtrW(w, DWLP_USER, lp); st->darkHooks.AddDialogWithControls(w); { static const utag_lv_column columns[] = { { L"Station", 260, false }, { L"Genre", 120, false }, { L"Page", 120, false } }; utag_listview_create(w, kIdRList, 8, 37, 504, 153, columns, _countof(columns), utag_pane_columns_load(w, utag_pane_columns::rcast)); } SendDlgItemMessageW(w, kIdRSearch, EM_SETCUEBANNER, TRUE, (LPARAM)L"Press Enter to search the whole RCAST directory; typing also narrows the list"); return FALSE;
         case WM_COMMAND: if (!st)break;
             if (LOWORD(p) == kIdRSearch) { if (HIWORD(p) == EN_CHANGE && !st->all.empty()) { st->filter = search_text(w); render(w, *st); } return TRUE; }
             if (LOWORD(p) == IDCANCEL && GetFocus() == GetDlgItem(w, kIdRSearch) && !search_text(w).empty()) { SetDlgItemTextW(w, kIdRSearch, L""); return TRUE; }
@@ -704,7 +704,7 @@ namespace
             if (LOWORD(p) == kIdRImport || LOWOD(p) == IDOK || (LOWORD(p) == kIdRList && HIWORD(p) == LBN_DBLCLK)) { import_selected(w, *st); return TRUE; }break;
         case WM_NOTIFY: { const NMHDR* nm = (const NMHDR*)lp; if (nm && nm->idFrom == kIdRList && nm->code == NM_DBLCLK) { SendMessageW(w, WM_COMMAND, MAKEWPARAM(IDOK, 0), 0); return TRUE; }
             if (nm && st && nm->idFrom == kIdRList && nm->code == LVN_COLUMNCLICK) { sort_by_column(w, *st, ((const NMLISTVIEW*)lp)->iSubItem); return TRUE; } break; }
-        case WM_DESTROY: { const std::string widths = utag_listview_widths_text(GetDlgItem(w, kIdRList)); if (!widths.empty()) g_cfg_rcast_columns.set_string(widths.c_str()); break; }
+        case WM_DESTROY: { const std::string widths = utag_listview_widths_text(GetDlgItem(w, kIdRList)); if (!widths.empty()) utag_pane_columns_save(w, utag_pane_columns::rcast, widths.c_str()); break; }
         case WM_NCDESTROY:SetWindowLongPtrW(w, DWLP_USER, 0); delete st; break;
         }return FALSE;
     }

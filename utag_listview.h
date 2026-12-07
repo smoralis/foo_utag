@@ -125,8 +125,12 @@ namespace utag_lv_detail
                     textRect.left += 6;
                     textRect.right -= (sortUp || sortDown) ? 20 : 4;
 
+                    // Right-aligned columns (numbers) have their header text on the right too.
+                    const bool alignRight = (headerItem.fmt & HDF_JUSTIFYMASK) == HDF_RIGHT;
+
                     DrawTextW(dc, text, -1, &textRect,
-                        DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+                        (alignRight ? DT_RIGHT : DT_LEFT) |
+                        DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
 
                     if (oldFont != nullptr)
                         SelectObject(dc, oldFont);
@@ -264,13 +268,18 @@ inline std::string utag_listview_widths_text(HWND list)
     const int count = header != nullptr ? Header_GetItemCount(header) : 0;
 
     std::string text;
+    bool usable = false;
 
     for (int i = 0; i < count; ++i)
     {
-        const int width = ListView_GetColumnWidth(list, i);
+        int width = ListView_GetColumnWidth(list, i);
 
-        if (width < 10)
-            return {}; // not a usable table (already torn down)
+        // A column the user dragged shut is saved as a thin sliver they can drag open
+        // again, so the other columns' widths are still remembered.
+        if (width >= 10)
+            usable = true;
+        else
+            width = 10;
 
         if (i > 0)
             text += ',';
@@ -278,7 +287,7 @@ inline std::string utag_listview_widths_text(HWND list)
         text += std::to_string(width);
     }
 
-    return text;
+    return usable ? text : std::string(); // no column has a width: already torn down
 }
 
 // ---- sorting by a column header -----------------------------------------------------

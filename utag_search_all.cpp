@@ -1009,9 +1009,9 @@ namespace
 
 
     // "w0,w1,..." from the settings; false when missing or not usable.
-    bool parse_column_widths(int (&widths)[kColumnCount])
+    bool parse_column_widths(HWND dlg, int (&widths)[kColumnCount])
     {
-        const char* text = g_cfg_search_all_columns.get_ptr();
+        const char* text = utag_pane_columns_load(dlg, utag_pane_columns::all);
 
         if (text == nullptr || *text == 0)
             return false;
@@ -1045,13 +1045,17 @@ namespace
             return;
 
         std::string text;
+        bool usable = false;
 
         for (int i = 0; i < kColumnCount; ++i)
         {
-            const int width = ListView_GetColumnWidth(list, i);
+            int width = ListView_GetColumnWidth(list, i);
 
-            if (width < 10)
-                return; // not a usable table (already torn down)
+            // A column dragged shut is saved as a thin sliver (see utag_listview_widths_text).
+            if (width >= 10)
+                usable = true;
+            else
+                width = 10;
 
             if (i > 0)
                 text += ',';
@@ -1059,7 +1063,8 @@ namespace
             text += std::to_string(width);
         }
 
-        g_cfg_search_all_columns.set_string(text.c_str());
+        if (usable) // otherwise the table is already torn down
+            utag_pane_columns_save(dlg, utag_pane_columns::all, text.c_str());
     }
 
     void create_results_table(HWND dlg)
@@ -1109,7 +1114,7 @@ namespace
 
         // Widths saved when the window was last closed (pixels), if any.
         int saved[kColumnCount] = {};
-        const bool haveSaved = parse_column_widths(saved);
+        const bool haveSaved = parse_column_widths(dlg, saved);
 
         for (int i = 0; i < kColumnCount; ++i)
         {
@@ -1684,7 +1689,7 @@ namespace
 
             {
                 // The directory boxes keep their state from the last time.
-                const int services = static_cast<int>(g_cfg_search_all_services);
+                const int services = utag_pane_services_load(dlg);
                 const int ids[] = { kIdAllRadio, kIdAllTunein, kIdAllIcecast, kIdAllRcast };
 
                 for (int i = 0; i < 4; ++i)
@@ -1815,7 +1820,7 @@ namespace
                         services |= 1 << i;
                 }
 
-                g_cfg_search_all_services = services;
+                utag_pane_services_save(dlg, services);
             }
             break;
 

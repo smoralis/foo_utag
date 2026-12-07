@@ -559,7 +559,7 @@ namespace
                     { L"Bitrate", 50, true }, { L"Now playing", 130, false }
                 };
                 utag_listview_create(dlg, kIdIceList, 8, 37, 504, 153, columns, _countof(columns),
-                    g_cfg_icecast_columns.get_ptr());
+                    utag_pane_columns_load(dlg, utag_pane_columns::icecast));
             }
             SendDlgItemMessageW(dlg, kIdIceSearch, EM_SETCUEBANNER, TRUE,
                 reinterpret_cast<LPARAM>(L"Search name, genre, codec or current song"));
@@ -622,7 +622,7 @@ namespace
                 g_iceLoader.waiters.end());
             const std::string widths = utag_listview_widths_text(GetDlgItem(dlg, kIdIceList));
             if (!widths.empty())
-                g_cfg_icecast_columns.set_string(widths.c_str());
+                utag_pane_columns_save(dlg, utag_pane_columns::icecast, widths.c_str());
             break;
         }
 

@@ -1068,7 +1068,7 @@ namespace
                     { L"Location", 90, false }, { L"Now playing", 130, false }
                 };
                 utag_listview_create(dlg, kIdTbList, 8, 37, 504, 153, columns, _countof(columns),
-                    g_cfg_tunein_columns.get_ptr());
+                    utag_pane_columns_load(dlg, utag_pane_columns::tunein));
             }
 
             tunein_level home;
@@ -1194,7 +1194,7 @@ namespace
         {
             const std::string widths = utag_listview_widths_text(GetDlgItem(dlg, kIdTbList));
             if (!widths.empty())
-                g_cfg_tunein_columns.set_string(widths.c_str());
+                utag_pane_columns_save(dlg, utag_pane_columns::tunein, widths.c_str());
             break;
         }
 

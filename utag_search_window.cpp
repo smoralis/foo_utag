@@ -326,15 +326,10 @@ namespace
 
         ShowWindow(pane, SW_SHOW);
 
-        // Keyboard focus to the pane's first control (its search box), but only if
-        // the pane window already had focus. During initial layout, don't force focus
-        // away from the tab control.
-        if (GetFocus() == pane || GetAncestor(GetFocus(), GA_ROOT) == GetAncestor(pane, GA_ROOT))
-        {
-            const HWND first = GetNextDlgTabItem(pane, nullptr, FALSE);
-            if (first != nullptr)
-                SetFocus(first);
-        }
+        // Keyboard focus to the pane's first control (its search box).
+        const HWND first = GetNextDlgTabItem(pane, nullptr, FALSE);
+        if (first != nullptr)
+            SetFocus(first);
     }
 
     // Applies the size the window had when it was last closed: never below the default
@@ -562,6 +557,70 @@ const wchar_t* utag_search_pane_title(int index)
 HWND utag_search_pane_create(int index, HWND parent)
 {
     return (index >= 0 && index < pane_count) ? kPanes[index].create(parent) : nullptr;
+}
+
+bool utag_pane_in_panel(HWND pane)
+{
+    const HWND parent = pane != nullptr ? GetParent(pane) : nullptr;
+    return parent != nullptr && GetPropW(parent, kUtagPanelHostProp) != nullptr;
+}
+
+namespace
+{
+    cfg_string& columns_cfg(bool panel, utag_pane_columns which)
+    {
+        switch (which)
+        {
+        case utag_pane_columns::all:
+            return panel ? g_cfg_panel_all_columns : g_cfg_search_all_columns;
+        case utag_pane_columns::radio_browser:
+            return panel ? g_cfg_panel_rbb_columns : g_cfg_rbb_columns;
+        case utag_pane_columns::tunein:
+            return panel ? g_cfg_panel_tunein_columns : g_cfg_tunein_columns;
+        case utag_pane_columns::icecast:
+            return panel ? g_cfg_panel_icecast_columns : g_cfg_icecast_columns;
+        case utag_pane_columns::rcast:
+        default:
+            return panel ? g_cfg_panel_rcast_columns : g_cfg_rcast_columns;
+        }
+    }
+}
+
+const char* utag_pane_columns_load(HWND pane, utag_pane_columns which)
+{
+    if (utag_pane_in_panel(pane))
+    {
+        const char* own = columns_cfg(true, which).get_ptr();
+        if (own != nullptr && *own != 0)
+            return own;
+    }
+
+    return columns_cfg(false, which).get_ptr(); // the window's (the panel's first start)
+}
+
+void utag_pane_columns_save(HWND pane, utag_pane_columns which, const char* widths)
+{
+    columns_cfg(utag_pane_in_panel(pane), which).set_string(widths);
+}
+
+int utag_pane_services_load(HWND pane)
+{
+    if (utag_pane_in_panel(pane))
+    {
+        const int own = static_cast<int>(g_cfg_panel_search_all_services);
+        if (own >= 0)
+            return own;
+    }
+
+    return static_cast<int>(g_cfg_search_all_services);
+}
+
+void utag_pane_services_save(HWND pane, int services)
+{
+    if (utag_pane_in_panel(pane))
+        g_cfg_panel_search_all_services = services;
+    else
+        g_cfg_search_all_services = services;
 }
 
 void utag_search_window_close(HWND pane)
