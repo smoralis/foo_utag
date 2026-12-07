@@ -80,6 +80,7 @@ namespace
         int current = -1;
         int wanted = 0;      // the tab to show first
         int tabHeight = 0;   // pixels
+        bool blockContextMenu = false; // Columns UI: keep its panel menu from opening
         RECT paneArea = {};  // client pixels
     };
 
@@ -409,6 +410,16 @@ namespace
             break;
         }
 
+        case WM_CONTEXTMENU:
+            // A right-click that no control of a pane used travels up to the window that
+            // holds the panel, and Columns UI answers it with its panel menu (Show caption,
+            // Lock panel, Move up / down). Taking it here keeps that menu away; the panes'
+            // own menus and the edit boxes' menus are not affected, as they never get this
+            // far. Shift + right-click still reaches Columns UI.
+            if (state != nullptr && state->blockContextMenu && GetKeyState(VK_SHIFT) >= 0)
+                return TRUE;
+            break;
+
         case WM_SIZE:
             if (state != nullptr && wp != SIZE_MINIMIZED)
                 layout_panel(host, *state);
@@ -448,7 +459,7 @@ namespace
 
     // Makes the host window: a visible child of `parent`, sized later by the user
     // interface. `tab` is the tab to open.
-    HWND create_panel_window(HWND parent, int tab)
+    HWND create_panel_window(HWND parent, int tab, bool blockContextMenu)
     {
         constexpr WORD kButton = 0x0080;
 
@@ -462,6 +473,7 @@ namespace
 
         auto* state = new panel_state;
         state->wanted = tab;
+        state->blockContextMenu = blockContextMenu;
 
         const HWND host = CreateDialogIndirectParamW(
             core_api::get_my_instance(), t.data(), parent,
@@ -546,7 +558,7 @@ namespace
 
         void initialize_window(HWND parent)
         {
-            m_hwnd = create_panel_window(parent, m_tab);
+            m_hwnd = create_panel_window(parent, m_tab, false);
         }
 
         HWND get_wnd() override
@@ -777,7 +789,7 @@ namespace
             else
             {
                 m_host = host;
-                m_hwnd = create_panel_window(parent, m_tab);
+                m_hwnd = create_panel_window(parent, m_tab, true);
                 if (m_hwnd != nullptr)
                     m_watch.attach(m_hwnd);
             }
