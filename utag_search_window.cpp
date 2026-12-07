@@ -326,10 +326,15 @@ namespace
 
         ShowWindow(pane, SW_SHOW);
 
-        // Keyboard focus to the pane's first control (its search box).
-        const HWND first = GetNextDlgTabItem(pane, nullptr, FALSE);
-        if (first != nullptr)
-            SetFocus(first);
+        // Keyboard focus to the pane's first control (its search box), but only if
+        // the pane window already had focus. During initial layout, don't force focus
+        // away from the tab control.
+        if (GetFocus() == pane || GetAncestor(GetFocus(), GA_ROOT) == GetAncestor(pane, GA_ROOT))
+        {
+            const HWND first = GetNextDlgTabItem(pane, nullptr, FALSE);
+            if (first != nullptr)
+                SetFocus(first);
+        }
     }
 
     // Applies the size the window had when it was last closed: never below the default

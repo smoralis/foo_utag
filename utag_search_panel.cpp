@@ -263,7 +263,27 @@ namespace
 
         if (pane == nullptr)
         {
+            // The panes put the keyboard focus in their search box or list while they
+            // are created. That suits a window, but a panel must not take the focus
+            // when the layout is built (Columns UI complains about it and moves the
+            // focus away). So the panel is disabled while the pane is made, which
+            // refuses the focus, and anything that still got through is undone.
+            const HWND before = GetFocus();
+            const bool wasEnabled = IsWindowEnabled(host) != FALSE;
+            if (wasEnabled && !focus)
+                EnableWindow(host, FALSE);
+
             pane = utag_search_pane_create(index, host);
+
+            if (wasEnabled && !focus)
+                EnableWindow(host, TRUE);
+
+            if (!focus)
+            {
+                const HWND now = GetFocus();
+                if (now != before && now != nullptr && (now == host || IsChild(host, now)))
+                    SetFocus(before);
+            }
 
             if (pane == nullptr)
             {
