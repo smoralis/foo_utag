@@ -227,77 +227,111 @@ namespace
         std::vector<ice_station> m_stations;
     };
 
-    // Delivers a directory downloaded in the background to the session cache. Runs on
-    // the main thread, where the cache lives.
-    class icecast_preload_done : public main_thread_callback
+    // ---- Background loading (no window, never blocks the UI) -----------------------
+    // Posted to a pane when a background download finished (or failed).
+    constexpr UINT WM_UTAG_ICE_READY = WM_APP + 0x1C3;
+
+    // Main thread only, except the worker thread itself.
+    struct ice_loader
+    {
+        bool loading = false;
+        std::string error;          // last background error ("" = none)
+        std::vector<HWND> waiters;  // panes to notify when the download ends
+        abort_callback_impl abort;
+        std::thread thread;
+    };
+    ice_loader g_iceLoader;
+
+    class icecast_bg_done : public main_thread_callback
     {
     public:
-        explicit icecast_preload_done(std::vector<ice_station> stations)
-            : m_stations(std::move(stations)) {}
+        icecast_bg_done(std::vector<ice_station> stations, std::string error)
+            : m_stations(std::move(stations)), m_error(std::move(error)) {}
 
         void callback_run() override
         {
-            // A download the user started meanwhile (browser, Search) wins.
-            if (!g_iceCache.valid && !m_stations.empty())
+            g_iceLoader.loading = false;
+            g_iceLoader.error = m_error;
+            if (!m_stations.empty())
             {
                 g_iceCache.stations = std::move(m_stations);
                 g_iceCache.valid = true;
             }
+            std::vector<HWND> waiters;
+            waiters.swap(g_iceLoader.waiters);
+            for (HWND h : waiters)
+                if (IsWindow(h)) PostMessageW(h, WM_UTAG_ICE_READY, 0, 0);
         }
 
     private:
         std::vector<ice_station> m_stations;
+        std::string m_error;
     };
 
-    // "Download the Icecast directory when foobar2000 starts" (preferences). The
-    // download and parsing run on a worker thread, quietly: no window, and nothing
-    // happens if it fails (the first search then downloads it as usual).
+    // Starts the download on a worker thread unless one is already running. `notify`
+    // (optional) gets WM_UTAG_ICE_READY when it ends. Main thread only.
+    void icecast_start_background(HWND notify, double delaySeconds)
+    {
+        if (notify && std::find(g_iceLoader.waiters.begin(), g_iceLoader.waiters.end(), notify)
+                == g_iceLoader.waiters.end())
+            g_iceLoader.waiters.push_back(notify);
+
+        if (g_iceLoader.loading)
+            return;
+        g_iceLoader.loading = true;
+
+        if (g_iceLoader.thread.joinable())
+            g_iceLoader.thread.join(); // previous run has already finished
+
+        g_iceLoader.thread = std::thread([delaySeconds]
+            {
+                std::vector<ice_station> stations;
+                std::string error;
+                try
+                {
+                    if (delaySeconds > 0.0)
+                        g_iceLoader.abort.sleep(delaySeconds);
+
+                    std::string xml;
+                    if (fetch_icecast_xml(g_iceLoader.abort, xml, error))
+                    {
+                        stations = parse_icecast_xml(xml);
+                        if (stations.empty())
+                            error = "No stations found. The directory XML format may have changed.";
+                    }
+                }
+                catch (const exception_aborted&) { return; } // shutting down
+                catch (const std::exception& e) { error = e.what(); }
+                catch (...) { error = "Could not download the Icecast directory."; }
+
+                if (g_iceLoader.abort.is_set())
+                    return;
+                main_thread_callback::ptr done =
+                    new service_impl_t<icecast_bg_done>(std::move(stations), std::move(error));
+                main_thread_callback_add(done);
+            });
+    }
+
+    // "Download the Icecast directory when foobar2000 starts" (preferences). on_init
+    // only starts a worker thread and returns at once; the download begins after a
+    // short delay so foobar2000 finishes starting first. No window, no progress.
     class icecast_preload_initquit : public initquit
     {
     public:
         void on_init() override
         {
-            if (!g_cfg_icecast_preload)
-                return;
-
-            m_thread = std::thread([this]
-                {
-                    try
-                    {
-                        // Let foobar2000 finish starting first.
-                        m_abort.sleep(3.0);
-
-                        std::string xml;
-                        std::string error;
-                        if (!fetch_icecast_xml(m_abort, xml, error))
-                            return;
-
-                        std::vector<ice_station> stations = parse_icecast_xml(xml);
-                        if (stations.empty() || m_abort.is_set())
-                            return;
-
-                        main_thread_callback::ptr done =
-                            new service_impl_t<icecast_preload_done>(std::move(stations));
-                        main_thread_callback_add(done);
-                    }
-                    catch (...)
-                    {
-                    }
-                });
+            if (g_cfg_icecast_preload)
+                icecast_start_background(nullptr, 3.0);
         }
 
         void on_quit() override
         {
             // Stop the download and wait for the thread, so nothing runs in this DLL
             // after it is unloaded.
-            m_abort.set();
-            if (m_thread.joinable())
-                m_thread.join();
+            g_iceLoader.abort.set();
+            if (g_iceLoader.thread.joinable())
+                g_iceLoader.thread.join();
         }
-
-    private:
-        abort_callback_impl m_abort;
-        std::thread m_thread;
     };
 
     initquit_factory_t<icecast_preload_initquit> g_icecast_preload_initquit;
@@ -407,23 +441,37 @@ namespace
         return utag_listview_selected(GetDlgItem(dlg, kIdIceList));
     }
 
+    // Shows the cached directory, or loads it in the background (no popup, the UI stays
+    // usable). Refresh (`force`) re-downloads and replaces the cache.
     void load_directory(HWND dlg, ice_state& state, bool force)
     {
-        std::vector<ice_station> stations;
-        std::string error;
-        bool fromCache = false;
-        const bool ok = get_directory(dlg, "Loading Icecast directory...", force,
-            stations, error, fromCache);
-        if (!IsWindow(dlg)) return;
-        if (!ok)
+        if (!force && g_iceCache.valid)
         {
-            set_status(dlg, error.empty() ? std::string("Cancelled.")
-                                          : "Could not load directory: " + error);
+            state.all = g_iceCache.stations;
+            sort_stations(state);
+            state.fromCache = true;
+            state.filter = read_search_box(dlg);
+            render(dlg, state);
             return;
         }
-        state.all = std::move(stations);
-        sort_stations(state); // keeps the order chosen with a header click
-        state.fromCache = fromCache;
+        if (force)
+            g_iceCache.valid = false; // the list is replaced when the download ends
+        set_status(dlg, "Loading Icecast directory in the background...");
+        icecast_start_background(dlg, 0.0);
+    }
+
+    // The background download ended: show the result.
+    void directory_ready(HWND dlg, ice_state& state)
+    {
+        if (!g_iceCache.valid)
+        {
+            set_status(dlg, "Could not load directory: " +
+                (g_iceLoader.error.empty() ? std::string("unknown error") : g_iceLoader.error));
+            return;
+        }
+        state.all = g_iceCache.stations;
+        sort_stations(state);
+        state.fromCache = false;
         state.filter = read_search_box(dlg);
         render(dlg, state);
     }
@@ -563,8 +611,15 @@ namespace
             break;
         }
 
+        case WM_UTAG_ICE_READY:
+            if (state) directory_ready(dlg, *state);
+            return TRUE;
+
         case WM_DESTROY:
         {
+            g_iceLoader.waiters.erase(
+                std::remove(g_iceLoader.waiters.begin(), g_iceLoader.waiters.end(), dlg),
+                g_iceLoader.waiters.end());
             const std::string widths = utag_listview_widths_text(GetDlgItem(dlg, kIdIceList));
             if (!widths.empty())
                 g_cfg_icecast_columns.set_string(widths.c_str());
