@@ -76,6 +76,9 @@ namespace
         std::string countryText;  // country name and code
         std::string description;  // extra text for matching
         std::string nowPlaying;   // what is on now, when the directory says
+        long long clicks = -1;    // Radio Browser click count; -1 = the directory does not say
+        long long votes = -1;     // Radio Browser votes; -1 = the directory does not say
+        int reliability = -1;     // TuneIn reliability in percent; -1 = the directory does not say
         std::string haystack;     // lower-case text the list filter looks at
     };
 
@@ -134,6 +137,25 @@ namespace
             return {};
         const size_t last = text.find_last_not_of(ws);
         return text.substr(first, last - first + 1);
+    }
+
+    // A whole-number field of a station, or -1 when it is missing.
+    long long json_count(const json& object, const char* key)
+    {
+        const auto it = object.find(key);
+        return (it != object.end() && it->is_number())
+            ? static_cast<long long>(it->get<double>()) : -1;
+    }
+
+    // TuneIn's reliability text ("87") as a number, or -1 when it is empty or not a number.
+    int parse_percent(const std::string& text)
+    {
+        const std::string digits = trim_ascii(text);
+
+        if (digits.empty() || digits.find_first_not_of("0123456789") != std::string::npos)
+            return -1;
+
+        return static_cast<int>((std::min)(std::stol(digits), 100L));
     }
 
     std::string json_text(const json& object, const char* key)
@@ -612,6 +634,8 @@ namespace
                     row.country = json_text(station, "countrycode");
 
                 row.bitrate = bitrate == station.end() ? 0 : bitrate_kbps(*bitrate);
+                row.clicks = json_count(station, "clickcount");
+                row.votes = json_count(station, "votes");
                 row.genre = json_text(station, "tags");
                 row.description = json_text(station, "language");
 
@@ -669,6 +693,7 @@ namespace
                 row.label = make_label(row.source, e.name, row.format, {});
                 row.candidate = { e.name, e.url, e.image, e.guideId };
                 row.nowPlaying = e.playing;
+                row.reliability = parse_percent(e.reliability);
 
                 m_rows.push_back(std::move(row));
             }
@@ -756,7 +781,20 @@ namespace
         return result;
     }
 
-    constexpr int kColumnCount = 7;
+    // Directory, Station, Genre, Format, Bitrate, Clicks, Votes, Reliability, Country,
+    // Now playing. Bitrate, Clicks, Votes and Reliability are numbers (right-aligned).
+    constexpr int kColumnCount = 10;
+
+    bool is_number_column(int column)
+    {
+        return column >= 4 && column <= 7;
+    }
+
+    // Unknown values (-1) come first when ascending, last when descending.
+    int compare_numbers(long long a, long long b)
+    {
+        return a < b ? -1 : (a > b ? 1 : 0);
+    }
 
     // Arrow on the header of the column the table is sorted by.
     void update_sort_indicator(HWND list, const all_state& state)
@@ -817,8 +855,14 @@ namespace
         case 4: // unknown bitrates (0) come first when ascending, last when descending
             return a.bitrate < b.bitrate ? -1 : (a.bitrate > b.bitrate ? 1 : 0);
         case 5:
-            return compare_names(a.country, b.country);
+            return compare_numbers(a.clicks, b.clicks);
         case 6:
+            return compare_numbers(a.votes, b.votes);
+        case 7:
+            return compare_numbers(a.reliability, b.reliability);
+        case 8:
+            return compare_names(a.country, b.country);
+        case 9:
             return compare_names(a.nowPlaying, b.nowPlaying);
         default:
             return 0;
@@ -897,6 +941,10 @@ namespace
             const std::wstring format = to_wide_safe(codec_part(row.format));
             const std::wstring bitrate = row.bitrate > 0
                 ? std::to_wstring(row.bitrate) + L" kbps" : std::wstring();
+            const std::wstring clicks = row.clicks >= 0 ? std::to_wstring(row.clicks) : std::wstring();
+            const std::wstring votes = row.votes >= 0 ? std::to_wstring(row.votes) : std::wstring();
+            const std::wstring reliability = row.reliability >= 0
+                ? std::to_wstring(row.reliability) + L"%" : std::wstring();
             const std::wstring genre = to_wide_safe(row.genre);
             const std::wstring country = to_wide_safe(row.country);
             const std::wstring playing = to_wide_safe(row.nowPlaying);
@@ -915,8 +963,11 @@ namespace
                 ListView_SetItemText(list, index, 2, const_cast<wchar_t*>(genre.c_str()));
                 ListView_SetItemText(list, index, 3, const_cast<wchar_t*>(format.c_str()));
                 ListView_SetItemText(list, index, 4, const_cast<wchar_t*>(bitrate.c_str()));
-                ListView_SetItemText(list, index, 5, const_cast<wchar_t*>(country.c_str()));
-                ListView_SetItemText(list, index, 6, const_cast<wchar_t*>(playing.c_str()));
+                ListView_SetItemText(list, index, 5, const_cast<wchar_t*>(clicks.c_str()));
+                ListView_SetItemText(list, index, 6, const_cast<wchar_t*>(votes.c_str()));
+                ListView_SetItemText(list, index, 7, const_cast<wchar_t*>(reliability.c_str()));
+                ListView_SetItemText(list, index, 8, const_cast<wchar_t*>(country.c_str()));
+                ListView_SetItemText(list, index, 9, const_cast<wchar_t*>(playing.c_str()));
             }
         }
 
@@ -1106,11 +1157,14 @@ namespace
             L"Genre",
             L"Format",
             L"Bitrate",
+            L"Clicks",
+            L"Votes",
+            L"Reliability",
             L"Country",
             L"Now playing"
         };
 
-        const int widths[] = { 74, 100, 70, 40, 45, 55, 120 };
+        const int widths[] = { 74, 100, 70, 40, 45, 40, 36, 48, 55, 120 };
 
         // Widths saved when the window was last closed (pixels), if any.
         int saved[kColumnCount] = {};
@@ -1123,7 +1177,7 @@ namespace
 
             LVCOLUMNW column = {};
             column.mask = LVCF_TEXT | LVCF_WIDTH | LVCF_FMT;
-            column.fmt = i == 4 ? LVCFMT_RIGHT : LVCFMT_LEFT;
+            column.fmt = is_number_column(i) ? LVCFMT_RIGHT : LVCFMT_LEFT;
             column.pszText = const_cast<wchar_t*>(names[i]);
             column.cx = haveSaved ? saved[i] : columnBounds.right;
 

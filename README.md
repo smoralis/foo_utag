@@ -380,7 +380,7 @@ The **All** tab searches the supported directories in one combined list.
 3. Press **Enter** or **Search**.
 4. Select one or more results and choose **Import selected**. You can also double-click a row or press **Enter** in the list.
 
-Rows show the source (`[Radio Browser]`, `[TuneIn]`, `[Icecast]` or `[RCAST]`), station name and available format, bitrate and country information. Results are sorted by station name initially.
+Rows show the source (`[Radio Browser]`, `[TuneIn]`, `[Icecast]` or `[RCAST]`), station name and the genre, format, bitrate, clicks, votes, reliability, country and now-playing information the directory provides. Clicks and votes come from Radio Browser, and reliability (a percentage) from TuneIn; the other directories leave those cells empty. Results are sorted by station name initially.
 
 #### How each directory is searched
 
@@ -416,7 +416,7 @@ The **Now playing** column shows the current song when a directory supplies it. 
 
 Click a column header to sort by that column; click it again to reverse the order. An arrow shows the current sort direction. Selected stations remain selected when sorting.
 
-Unknown bitrates appear first in ascending order and last in descending order. To show the highest known bitrates first, sort the Bitrate column in descending order.
+Unknown values in the number columns (Bitrate, Clicks, Votes and Reliability) appear first in ascending order and last in descending order. To show the highest known values first, sort the column in descending order.
 
 Column widths and selected directory checkboxes are remembered. The other directory tabs also support column sorting and remember their widths. In Radio Browser and TuneIn, category and section entries stay in place while stations are sorted within their lists. Icecast and RCAST keep the selected sort order when refreshed or when another page is loaded.
 
