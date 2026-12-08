@@ -199,13 +199,13 @@ The component supports four station directories:
 - **Icecast**
 - **RCAST**
 
-You can import stations directly with the **Import stations from...** commands, or search and browse directories in **File → Utag Input → Search Directories...**.
+You can import stations directly with **File → Utag Input → Import...** (one window with a **Radio Browser**, **TuneIn** and **Icecast** tab; press **Import** and the window closes while the import runs in the background; it remembers the tab you used last), or search and browse directories in **File → Utag Input → Search Directories...**.
 
 ### Radio Browser
 
 #### Import stations
 
-Choose **File → Utag Input → Import stations from Radio Browser...**.
+Choose **File → Utag Input → Import...** and open the **Radio Browser** tab.
 
 All filters are optional:
 
@@ -253,7 +253,7 @@ Imported files go to the default folder and are appended to the configured `Radi
 
 #### Import stations
 
-Choose **File → Utag Input → Import stations from TuneIn...**.
+Choose **File → Utag Input → Import...** and open the **TuneIn** tab.
 
 1. Enter a search term.
 2. Choose **Station name**, **Artist** or **Song title**.
@@ -308,7 +308,7 @@ Imported files are appended to the configured `Tunein` playlist, which becomes a
 
 #### Import stations
 
-Choose **File → Utag Input → Import stations from Icecast...**.
+Choose **File → Utag Input → Import...** and open the **Icecast** tab.
 
 Enter search terms and set the maximum number of stations (1 to 5000; default 100). Search terms are matched against station name, genre, codec, description and current song.
 
@@ -633,7 +633,7 @@ You can configure the playlists used by each directory tab and by the creation c
 
 Leave a name empty to use its default. A playlist is created if it does not exist, and new stations are appended to it.
 
-The **Import commands add to the playlists above, not to new playlists** option is off by default. When off, the **Import stations from...** commands create a new playlist named after the search and date. When on, those commands append to the corresponding service playlist instead.
+The **Import commands add to the playlists above, not to new playlists** option is off by default. When off, the **Import...** window creates a new playlist named after the search and date. When on, those imports append to the corresponding service playlist instead.
 
 ### Messages and files
 

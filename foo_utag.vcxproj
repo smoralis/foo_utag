@@ -29,6 +29,7 @@
     <ClCompile Include="utag_fileops.cpp" />
     <ClCompile Include="utag_handoff.cpp" />
     <ClCompile Include="utag_icecast_browse.cpp" />
+    <ClCompile Include="utag_import_window.cpp" />
     <ClCompile Include="utag_rcast_browse.cpp" />
     <ClCompile Include="utag_input.cpp" />
     <ClCompile Include="utag_mainmenu.cpp" />

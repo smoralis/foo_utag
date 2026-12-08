@@ -2,7 +2,8 @@
 #include "utag_theme.h"
 
 // -----------------------------------------------------------------------------
-// Main menu command: File > Import stations from Radio Browser...
+// The Radio Browser tab of File > Utag Input > Import... (the window is in
+// utag_import_window.cpp).
 // Asks for a few filters, downloads matching stations from the Radio Browser
 // directory (radio-browser.info) and writes one .utag file per station into the
 // default utag folder.
@@ -36,14 +37,12 @@ namespace
         long limit = 100;
     };
 
-    // The search window is modeless (foobar2000 stays usable while it is
-    // open), so its state lives on the heap and is freed in WM_NCDESTROY.
+    // The pane lives in the modeless Import window, so its state lives on the heap
+    // and is freed in WM_NCDESTROY.
     struct radio_prompt_state
     {
         fb2k::CCoreDarkModeHooks darkHooks;
     };
-
-    HWND g_radioPromptWnd = nullptr; // the one open search window, if any
 
     bool is_ascii_letter(wchar_t c)
     {
@@ -82,14 +81,12 @@ namespace
         {
             state = reinterpret_cast<radio_prompt_state*>(lp);
             SetWindowLongPtrW(dlg, DWLP_USER, lp);
-            utag_center_dialog(dlg);
 
             state->darkHooks.AddDialogWithControls(dlg);
             utag_theme_apply_font_to_dialog(dlg, utag_get_theme()); // the UI's font
-            modeless_dialog_manager::g_add(dlg); // Tab / Enter / Esc keys
 
-            SetFocus(GetDlgItem(dlg, kIdRbName));
-            return FALSE; // focus set manually
+            // Focus is set by the Import window when the tab is shown.
+            return FALSE;
         }
 
         case WM_COMMAND:
@@ -98,9 +95,11 @@ namespace
 
             if (id == IDCANCEL)
             {
-                DestroyWindow(dlg);
+                utag_import_window_close(dlg);
                 return TRUE;
             }
+
+            const HWND root = GetAncestor(dlg, GA_ROOT); // owner of the pickers
 
             // NEW: Show all Radio Browser tags.
             if (id == kIdRbShowTags && HIWORD(wp) == BN_CLICKED)
@@ -109,7 +108,7 @@ namespace
                 {
                     std::string selected;
 
-                    if (choose_radio_browser_tag(dlg, selected))
+                    if (choose_radio_browser_tag(root, selected))
                     {
                         const std::wstring wideTag = utf8_to_wide(selected);
 
@@ -128,7 +127,7 @@ namespace
                 {
                     std::string selected;
 
-                    if (choose_radio_browser_codec(dlg, selected))
+                    if (choose_radio_browser_codec(root, selected))
                     {
                         const std::wstring wideCodec = utf8_to_wide(selected);
 
@@ -147,7 +146,7 @@ namespace
                 {
                     std::string selected;
 
-                    if (choose_radio_browser_country(dlg, selected))
+                    if (choose_radio_browser_country(root, selected))
                     {
                         const std::wstring wideCode = utf8_to_wide(selected);
 
@@ -222,14 +221,14 @@ namespace
                 // May ask for the default folder the first time; keep this
                 // window open if that is cancelled.
                 std::wstring parentFolder;
-                EnableWindow(dlg, FALSE);
+                EnableWindow(root, FALSE);
                 const bool haveFolder = get_default_folder(parentFolder, false);
-                EnableWindow(dlg, TRUE);
+                EnableWindow(root, TRUE);
 
                 if (!haveFolder)
                     return TRUE;
 
-                DestroyWindow(dlg);
+                utag_import_window_close(dlg);
                 start_radio_import(query, parentFolder);
                 return TRUE;
             }
@@ -237,15 +236,8 @@ namespace
             break;
         }
 
-        case WM_CLOSE:
-            DestroyWindow(dlg);
-            return TRUE;
-
         case WM_NCDESTROY:
-            modeless_dialog_manager::g_remove(dlg);
             SetWindowLongPtrW(dlg, DWLP_USER, 0);
-            if (g_radioPromptWnd == dlg)
-                g_radioPromptWnd = nullptr;
             delete state;
             break;
 
@@ -257,16 +249,9 @@ namespace
     }
 
 
-    // Opens the (modeless) search window, or brings the open one to the front.
-    void open_radio_query_dialog(HWND owner)
+    // Creates the Radio Browser pane of the Import window: a child dialog.
+    HWND create_radio_import_pane(HWND parent)
     {
-        if (g_radioPromptWnd != nullptr && IsWindow(g_radioPromptWnd))
-        {
-            ShowWindow(g_radioPromptWnd, SW_RESTORE);
-            SetForegroundWindow(g_radioPromptWnd);
-            return;
-        }
-
         constexpr WORD kButton = 0x0080;
         constexpr WORD kEdit = 0x0081;
         constexpr WORD kStatic = 0x0082;
@@ -277,11 +262,9 @@ namespace
         dialog_template t;
 
         t.begin(
-            WS_POPUP | WS_CAPTION | WS_SYSMENU |
-            DS_MODALFRAME,
-            0, 0, 300, 160,
-            L"Import stations from Radio Browser",
-            L"Segoe UI", 8);
+            WS_CHILD | DS_CONTROL,
+            0, 0, kUtagImportPaneWidth, kUtagImportPaneHeight,
+            L"", L"Segoe UI", 8);
 
         t.item(kStatic, SS_LEFT,
             8, 12, 78, 10, 0xFFFF,
@@ -338,32 +321,29 @@ namespace
             90, 100, 202, 13, kIdRbLimit, L"100");
 
         t.item(kStatic, SS_LEFT,
-            8, 121, 284, 10, kIdRbStatus, L"");
+            8, 134, 226, 10, kIdRbStatus, L"");
 
-        t.item(kButton, BS_DEFPUSHBUTTON | WS_TABSTOP,
-            180, 138, 52, 14, IDOK, L"Import");
-
+        // Enter is handled by the Import window (its hidden default button), which
+        // passes it on to this pane as IDOK.
         t.item(kButton, BS_PUSHBUTTON | WS_TABSTOP,
-            240, 138, 52, 14, IDCANCEL, L"Cancel");
+            240, 132, 52, 14, IDOK, L"Import");
 
         auto* state = new radio_prompt_state;
 
         const HWND dlg = CreateDialogIndirectParamW(
             core_api::get_my_instance(),
             t.data(),
-            owner,
+            parent,
             radio_prompt_proc,
             reinterpret_cast<LPARAM>(state));
 
         if (dlg == nullptr)
         {
             delete state;
-            return;
+            return nullptr;
         }
 
-        g_radioPromptWnd = dlg;
-        ShowWindow(dlg, SW_SHOW);
-        SetForegroundWindow(dlg);
+        return dlg;
     }
 
 
@@ -1509,11 +1489,6 @@ namespace
             core_api::get_main_window(),
             "Importing stations from Radio Browser...");
     }
-
-    void import_from_radio_browser(HWND owner)
-    {
-        open_radio_query_dialog(owner);
-    }
 }
 
 // ---- shared with the browse window (utag_radio_browse.cpp) -------------------
@@ -1560,9 +1535,9 @@ void radio_start_import_stations(const std::string& source,
         title.c_str());
 }
 
-void utag_import_from_radio_browser(HWND owner)
+HWND utag_create_radio_import_pane(HWND parent)
 {
-    import_from_radio_browser(owner);
+    return create_radio_import_pane(parent);
 }
 
 bool radio_lookup_station_by_url(const std::string& url, abort_callback& abort,

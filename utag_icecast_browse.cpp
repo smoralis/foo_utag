@@ -669,14 +669,11 @@ namespace
         case WM_INITDIALOG:
             state = reinterpret_cast<ice_import_prompt_state*>(lp);
             SetWindowLongPtrW(dlg, DWLP_USER, lp);
-            utag_center_dialog(dlg);
             state->darkHooks.AddDialogWithControls(dlg);
             utag_theme_apply_font_to_dialog(dlg, utag_get_theme()); // the UI's font
-            modeless_dialog_manager::g_add(dlg);
-            SetFocus(GetDlgItem(dlg, kIdIceImportQuery));
-            return FALSE;
+            return FALSE; // focus is set by the Import window when the tab is shown
         case WM_COMMAND:
-            if (LOWORD(wp) == IDCANCEL) { DestroyWindow(dlg); return TRUE; }
+            if (LOWORD(wp) == IDCANCEL) { utag_import_window_close(dlg); return TRUE; }
             if (LOWORD(wp) == IDOK || LOWORD(wp) == kIdIceImportGo) {
                 wchar_t queryBuf[512] = {};
                 wchar_t limitBuf[32] = {};
@@ -687,13 +684,13 @@ namespace
                     wchar_t* end = nullptr;
                     const long parsed = std::wcstol(limitBuf, &end, 10);
                     if (!end || *end || parsed < 1 || parsed > 5000) {
-                        MessageBoxW(dlg, L"Maximum stations must be between 1 and 5000.", L"Icecast import", MB_OK | MB_ICONWARNING);
+                        MessageBoxW(GetAncestor(dlg, GA_ROOT), L"Maximum stations must be between 1 and 5000.", L"Icecast import", MB_OK | MB_ICONWARNING);
                         return TRUE;
                     }
                     limit = parsed;
                 }
                 const std::string query = lowercase_ascii(wide_to_utf8(queryBuf));
-                DestroyWindow(dlg);
+                utag_import_window_close(dlg); // hides the window; nothing below uses it
 
                 std::vector<ice_station> all;
                 std::string loadError;
@@ -729,11 +726,7 @@ namespace
                 return TRUE;
             }
             break;
-        case WM_CLOSE:
-            DestroyWindow(dlg);
-            return TRUE;
         case WM_NCDESTROY:
-            modeless_dialog_manager::g_remove(dlg);
             SetWindowLongPtrW(dlg, DWLP_USER, 0);
             delete state;
             break;
@@ -741,26 +734,27 @@ namespace
         return FALSE;
     }
 
-    void open_icecast_import(HWND owner)
+    // Creates the Icecast pane of the Import window: a child dialog.
+    HWND create_icecast_import_pane(HWND parent)
     {
         constexpr WORD kButton = 0x0080, kStatic = 0x0082, kEdit = 0x0081;
         dialog_template t;
-        t.begin(WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME,
-            0, 0, 330, 112, L"Import stations from Icecast", L"Segoe UI", 8);
-        t.item(kStatic, SS_LEFT, 8, 8, 100, 12, 0, L"Search terms:");
-        t.item(kEdit, ES_AUTOHSCROLL | WS_BORDER | WS_TABSTOP, 8, 22, 314, 18,
+        t.begin(WS_CHILD | DS_CONTROL,
+            0, 0, kUtagImportPaneWidth, kUtagImportPaneHeight, L"", L"Segoe UI", 8);
+        t.item(kStatic, SS_LEFT, 8, 12, 284, 10, 0xFFFF, L"Search terms:");
+        t.item(kEdit, ES_AUTOHSCROLL | WS_BORDER | WS_TABSTOP, 8, 24, 284, 13,
             kIdIceImportQuery, L"");
-        t.item(kStatic, SS_LEFT, 8, 45, 150, 12, 0, L"Maximum matching stations (1-5000):");
-        t.item(kEdit, ES_AUTOHSCROLL | ES_NUMBER | WS_BORDER | WS_TABSTOP, 8, 59, 70, 18,
+        t.item(kStatic, SS_LEFT, 8, 48, 284, 10, 0xFFFF, L"Maximum matching stations (1-5000):");
+        t.item(kEdit, ES_AUTOHSCROLL | ES_NUMBER | WS_BORDER | WS_TABSTOP, 8, 60, 70, 13,
             kIdIceImportLimit, L"100");
-        t.item(kButton, BS_DEFPUSHBUTTON | WS_TABSTOP, 190, 82, 65, 18, kIdIceImportGo, L"Import");
-        t.item(kButton, BS_PUSHBUTTON | WS_TABSTOP, 260, 82, 62, 18, IDCANCEL, L"Cancel");
+        // Enter is handled by the Import window (its hidden default button), which
+        // passes it on to this pane as IDOK.
+        t.item(kButton, BS_PUSHBUTTON | WS_TABSTOP, 240, 132, 52, 14, kIdIceImportGo, L"Import");
         auto* state = new ice_import_prompt_state;
-        HWND dlg = CreateDialogIndirectParamW(core_api::get_my_instance(), t.data(),
-            owner, icecast_import_prompt_proc, reinterpret_cast<LPARAM>(state));
-        if (!dlg) { delete state; return; }
-        ShowWindow(dlg, SW_SHOW);
-        SetForegroundWindow(dlg);
+        const HWND dlg = CreateDialogIndirectParamW(core_api::get_my_instance(), t.data(),
+            parent, icecast_import_prompt_proc, reinterpret_cast<LPARAM>(state));
+        if (!dlg) { delete state; return nullptr; }
+        return dlg;
     }
 }
 
@@ -827,7 +821,7 @@ HWND utag_create_icecast_pane(HWND parent)
     return create_icecast_pane(parent);
 }
 
-void utag_import_from_icecast(HWND owner)
+HWND utag_create_icecast_import_pane(HWND parent)
 {
-    open_icecast_import(owner);
+    return create_icecast_import_pane(parent);
 }

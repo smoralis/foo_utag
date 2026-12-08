@@ -64,8 +64,23 @@ bool create_search_folder(const std::wstring& parent, const std::string& descrip
 
 // ---- Dialog entry points (utag_add_station.cpp / utag_radio_browser.cpp)
 void utag_open_station_dialog(HWND owner);
-void utag_import_from_radio_browser(HWND owner);
-void utag_open_tunein_dialog(HWND owner);   // utag_tunein.cpp (search import)
+
+// ---- The Import window (utag_import_window.cpp)
+// File > Utag Input > Import...: one window with a tab for each import method
+// (Radio Browser, TuneIn, Icecast). Every tab is a child dialog ("pane") made by
+// one of the factories below, created the first time its tab is opened.
+void utag_open_import(HWND owner);
+
+constexpr int kUtagImportPaneWidth = 300;  // dialog units; every import pane has the same size
+constexpr int kUtagImportPaneHeight = 150;
+
+HWND utag_create_radio_import_pane(HWND parent);    // utag_radio_browser.cpp
+HWND utag_create_tunein_import_pane(HWND parent);   // utag_tunein.cpp
+HWND utag_create_icecast_import_pane(HWND parent);  // utag_icecast_browse.cpp
+
+// A pane calls this when its import has started (or Esc was pressed): the Import
+// window is hidden at once and closed.
+void utag_import_window_close(HWND pane);
 
 // ---- The unified Search window (utag_search_window.cpp)
 // One window with a tab for each way of searching: All directories at once,

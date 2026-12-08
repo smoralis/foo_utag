@@ -2,7 +2,8 @@
 #include "utag_theme.h"
 
 // -----------------------------------------------------------------------------
-// File > Import stations from TuneIn...
+// The TuneIn tab of File > Utag Input > Import... (the window is in
+// utag_import_window.cpp).
 //
 // Searches TuneIn by station name, artist or song and imports the first N
 // stations found as .utag files (see utag_tunein_api.cpp). To pick stations
@@ -18,14 +19,12 @@ namespace
     constexpr int kIdTiLimit = 1205;
     constexpr int kIdTiStatus = 1206;
 
-    // The window is modeless, so its state lives on the heap and is freed in
-    // WM_NCDESTROY.
+    // The pane lives in the modeless Import window, so its state lives on the heap
+    // and is freed in WM_NCDESTROY.
     struct tunein_prompt_state
     {
         fb2k::CCoreDarkModeHooks darkHooks;
     };
-
-    HWND g_tuneinPromptWnd = nullptr; // the one open window, if any
 
     INT_PTR CALLBACK tunein_prompt_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
     {
@@ -38,15 +37,14 @@ namespace
         {
             state = reinterpret_cast<tunein_prompt_state*>(lp);
             SetWindowLongPtrW(dlg, DWLP_USER, lp);
-            utag_center_dialog(dlg);
 
             state->darkHooks.AddDialogWithControls(dlg);
             utag_theme_apply_font_to_dialog(dlg, utag_get_theme()); // the UI's font
-            modeless_dialog_manager::g_add(dlg); // Tab / Enter / Esc keys
 
             CheckRadioButton(dlg, kIdTiStation, kIdTiSong, kIdTiStation);
-            SetFocus(GetDlgItem(dlg, kIdTiQuery));
-            return FALSE; // focus set manually
+
+            // Focus is set by the Import window when the tab is shown.
+            return FALSE;
         }
 
         case WM_COMMAND:
@@ -55,7 +53,7 @@ namespace
 
             if (id == IDCANCEL)
             {
-                DestroyWindow(dlg);
+                utag_import_window_close(dlg);
                 return TRUE;
             }
 
@@ -97,14 +95,15 @@ namespace
                 // May ask for the default folder the first time; keep this
                 // window open if that is cancelled.
                 std::wstring parentFolder;
-                EnableWindow(dlg, FALSE);
+                const HWND root = GetAncestor(dlg, GA_ROOT);
+                EnableWindow(root, FALSE);
                 const bool haveFolder = get_default_folder(parentFolder, false);
-                EnableWindow(dlg, TRUE);
+                EnableWindow(root, TRUE);
 
                 if (!haveFolder)
                     return TRUE;
 
-                DestroyWindow(dlg);
+                utag_import_window_close(dlg);
                 tunein_start_search_import(request, parentFolder);
                 return TRUE;
             }
@@ -112,15 +111,8 @@ namespace
             break;
         }
 
-        case WM_CLOSE:
-            DestroyWindow(dlg);
-            return TRUE;
-
         case WM_NCDESTROY:
-            modeless_dialog_manager::g_remove(dlg);
             SetWindowLongPtrW(dlg, DWLP_USER, 0);
-            if (g_tuneinPromptWnd == dlg)
-                g_tuneinPromptWnd = nullptr;
             delete state;
             break;
 
@@ -131,25 +123,18 @@ namespace
         return FALSE;
     }
 
-    // Opens the (modeless) window, or brings the open one to the front.
-    void open_tunein_dialog(HWND owner)
+    // Creates the TuneIn pane of the Import window: a child dialog.
+    HWND create_tunein_import_pane(HWND parent)
     {
-        if (g_tuneinPromptWnd != nullptr && IsWindow(g_tuneinPromptWnd))
-        {
-            ShowWindow(g_tuneinPromptWnd, SW_RESTORE);
-            SetForegroundWindow(g_tuneinPromptWnd);
-            return;
-        }
-
         constexpr WORD kButton = 0x0080, kEdit = 0x0081, kStatic = 0x0082;
         constexpr DWORD kEditStyle = ES_AUTOHSCROLL | WS_BORDER | WS_TABSTOP;
 
         dialog_template t;
-        t.begin(WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME,
-            0, 0, 260, 124, L"Import stations from TuneIn", L"Segoe UI", 8);
+        t.begin(WS_CHILD | DS_CONTROL,
+            0, 0, kUtagImportPaneWidth, kUtagImportPaneHeight, L"", L"Segoe UI", 8);
 
         t.item(kStatic, SS_LEFT, 8, 12, 60, 10, 0xFFFF, L"Search for:");
-        t.item(kEdit, kEditStyle, 72, 10, 180, 13, kIdTiQuery, L"");
+        t.item(kEdit, kEditStyle, 72, 10, 220, 13, kIdTiQuery, L"");
 
         t.item(kStatic, SS_LEFT, 8, 30, 60, 10, 0xFFFF, L"Search by:");
         t.item(kButton, BS_AUTORADIOBUTTON | WS_GROUP | WS_TABSTOP, 72, 29, 58, 10,
@@ -160,33 +145,33 @@ namespace
         t.item(kStatic, SS_LEFT, 8, 48, 60, 10, 0xFFFF, L"Max stations:");
         t.item(kEdit, kEditStyle | ES_NUMBER, 72, 46, 60, 13, kIdTiLimit, L"25");
 
-        t.item(kStatic, SS_LEFT, 8, 64, 244, 20, 0xFFFF,
+        t.item(kStatic, SS_LEFT, 8, 68, 284, 30, 0xFFFF,
             L"Each station needs a further request to find its stream, so a large "
-            L"number takes a while. To choose stations by hand, use File > Browse TuneIn.");
+            L"number takes a while. To choose stations by hand, use the TuneIn tab of "
+            L"File > Utag Input > Search Directories.");
 
-        t.item(kStatic, SS_LEFT, 8, 88, 244, 10, kIdTiStatus, L"");
+        t.item(kStatic, SS_LEFT, 8, 134, 226, 10, kIdTiStatus, L"");
 
-        t.item(kButton, BS_DEFPUSHBUTTON | WS_TABSTOP, 148, 104, 50, 14, IDOK, L"Import");
-        t.item(kButton, BS_PUSHBUTTON | WS_TABSTOP, 202, 104, 50, 14, IDCANCEL, L"Cancel");
+        // Enter is handled by the Import window (its hidden default button), which
+        // passes it on to this pane as IDOK.
+        t.item(kButton, BS_PUSHBUTTON | WS_TABSTOP, 240, 132, 52, 14, IDOK, L"Import");
 
         auto* state = new tunein_prompt_state;
         const HWND dlg = CreateDialogIndirectParamW(
-            core_api::get_my_instance(), t.data(), owner,
+            core_api::get_my_instance(), t.data(), parent,
             tunein_prompt_proc, reinterpret_cast<LPARAM>(state));
 
         if (dlg == nullptr)
         {
             delete state;
-            return;
+            return nullptr;
         }
 
-        g_tuneinPromptWnd = dlg;
-        ShowWindow(dlg, SW_SHOW);
-        SetForegroundWindow(dlg);
+        return dlg;
     }
 }
 
-void utag_open_tunein_dialog(HWND owner)
+HWND utag_create_tunein_import_pane(HWND parent)
 {
-    open_tunein_dialog(owner);
+    return create_tunein_import_pane(parent);
 }
