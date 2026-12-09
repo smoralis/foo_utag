@@ -665,6 +665,7 @@ const char* utag_default_playlist_name(utag_service service)
     case utag_service::tunein:  return "Tunein";
     case utag_service::icecast: return "Icecast";
     case utag_service::rcast:   return "RCAST";
+    case utag_service::live365: return "Live365";
     case utag_service::search_all: return "Search all";
     default:                    return "RadioBrowser";
     }
@@ -727,6 +728,7 @@ std::string add_to_service_playlist(utag_service service,
     case utag_service::tunein:  name = g_cfg_playlist_tunein.get_ptr(); break;
     case utag_service::icecast: name = g_cfg_playlist_icecast.get_ptr(); break;
     case utag_service::rcast:   name = g_cfg_playlist_rcast.get_ptr(); break;
+    case utag_service::live365: name = g_cfg_playlist_live365.get_ptr(); break;
     case utag_service::search_all: name = g_cfg_playlist_search_all.get_ptr(); break;
     default:                    name = g_cfg_playlist_radiobrowser.get_ptr(); break;
     }

@@ -35,6 +35,7 @@ namespace
     constexpr int kIdAllSelectAll = 1607;
     constexpr int kIdAllImport = 1608;
     constexpr int kIdAllRcast = 1609;
+    constexpr int kIdAllLive365 = 1622;
     constexpr int kIdAllCountry = 1610;
     constexpr int kIdAllGenre = 1611;
     constexpr int kIdAllBitrateMin = 1612;
@@ -55,7 +56,8 @@ namespace
         radio_browser,
         tunein,
         icecast,
-        rcast
+        rcast,
+        live365
     };
 
     struct result_row
@@ -186,7 +188,8 @@ namespace
         case source_t::radio_browser: return "Radio Browser";
         case source_t::tunein:        return "TuneIn";
         case source_t::icecast:       return "Icecast";
-        default:                      return "RCAST";
+        case source_t::rcast:         return "RCAST";
+        default:                      return "Live365";
         }
     }
 
@@ -526,8 +529,10 @@ namespace
     class all_search_task : public threaded_process_callback
     {
     public:
-        all_search_task(std::string query, bool radio, bool tunein, bool rcast, int radioLimit)
+        all_search_task(std::string query, bool radio, bool tunein, bool rcast, bool live365,
+            int radioLimit)
             : m_query(std::move(query)), m_radio(radio), m_tunein(tunein), m_rcast(rcast),
+            m_live365(live365),
             m_radioLimit(radioLimit > 0 ? radioLimit : 100000)
         {
         }
@@ -550,6 +555,12 @@ namespace
             {
                 status.set_item("Searching RCAST...");
                 guarded("RCAST", [&] { search_rcast(abort, status); });
+            }
+
+            if (m_live365)
+            {
+                status.set_item("Searching Live365...");
+                guarded("Live365", [&] { search_live365(abort); });
             }
         }
 
@@ -734,10 +745,43 @@ namespace
             }
         }
 
+        // Live365 is searched by name only (its genres are chosen on its own tab).
+        void search_live365(abort_callback& abort)
+        {
+            std::vector<live365_hit> hits;
+            std::string error;
+
+            if (!live365_search_by_name(m_query, abort, hits, error))
+            {
+                m_errors.push_back("Live365: " +
+                    (error.empty() ? std::string("request failed") : error));
+                return;
+            }
+
+            for (live365_hit& hit : hits)
+            {
+                result_row row;
+                row.source = source_t::live365;
+                row.name = hit.name;
+                row.url = hit.url;
+                row.streamKey = stream_key(row.url);
+                row.genre = hit.genres;
+                row.description = hit.description;
+                row.bitrate = hit.bitrate;
+                row.format = codec_info(hit.codec,
+                    hit.bitrate > 0 ? json(hit.bitrate) : json());
+                row.label = make_label(row.source, hit.name, row.format, {});
+                row.station = std::move(hit.station);
+
+                m_rows.push_back(std::move(row));
+            }
+        }
+
         std::string m_query;
         bool m_radio;
         bool m_tunein;
         bool m_rcast;
+        bool m_live365;
         int m_radioLimit;
         std::vector<result_row> m_rows;
         std::vector<std::string> m_errors;
@@ -1264,9 +1308,10 @@ namespace
         const bool useTunein = is_checked(dlg, kIdAllTunein);
         const bool useIcecast = is_checked(dlg, kIdAllIcecast);
         const bool useRcast = is_checked(dlg, kIdAllRcast);
+        const bool useLive365 = is_checked(dlg, kIdAllLive365);
         const search_filters filters = read_filters(dlg);
 
-        if (!useRadio && !useTunein && !useIcecast && !useRcast)
+        if (!useRadio && !useTunein && !useIcecast && !useRcast && !useLive365)
         {
             set_status(dlg, "Tick at least one directory to search.");
             return;
@@ -1325,11 +1370,11 @@ namespace
             }
         }
 
-        if (useRadio || useTunein || useRcast)
+        if (useRadio || useTunein || useRcast || useLive365)
         {
             service_ptr_t<all_search_task> task =
                 new service_impl_t<all_search_task>(
-                    query, useRadio, useTunein, useRcast,
+                    query, useRadio, useTunein, useRcast, useLive365,
                     // Radio Browser can be asked for just the first N; not when the
                     // results are filtered afterwards.
                     (filters.maxResults > 0 && !filters.textFilter() &&
@@ -1420,7 +1465,7 @@ namespace
         if (rows.size() > kAllListMax)
             rows.resize(kAllListMax);
 
-        size_t counts[4] = { 0, 0, 0, 0 };
+        size_t counts[5] = { 0, 0, 0, 0, 0 };
 
         for (const result_row& row : rows)
             ++counts[static_cast<int>(row.source)];
@@ -1454,7 +1499,8 @@ namespace
             status += " (Radio Browser " + std::to_string(counts[0]) +
                 ", TuneIn " + std::to_string(counts[1]) +
                 ", Icecast " + std::to_string(counts[2]) +
-                ", RCAST " + std::to_string(counts[3]) + ")";
+                ", RCAST " + std::to_string(counts[3]) +
+                ", Live365 " + std::to_string(counts[4]) + ")";
         }
 
         status += ".";
@@ -1479,6 +1525,7 @@ namespace
         std::vector<json> radioStations;
         std::vector<json> icecastStations;
         std::vector<json> rcastStations;
+        std::vector<json> live365Stations;
         std::vector<tunein_candidate> tuneinStations;
 
         for (const int index : selected_rows(dlg, state))
@@ -1507,6 +1554,10 @@ namespace
             case source_t::rcast:
                 rcastStations.push_back(row.station);
                 break;
+
+            case source_t::live365:
+                live365Stations.push_back(row.station);
+                break;
             }
         }
 
@@ -1514,7 +1565,8 @@ namespace
             radioStations.size() +
             icecastStations.size() +
             tuneinStations.size() +
-            rcastStations.size();
+            rcastStations.size() +
+            live365Stations.size();
 
         if (count == 0)
         {
@@ -1564,6 +1616,17 @@ namespace
                 true);
         }
 
+        if (!live365Stations.empty())
+        {
+            radio_start_import_stations(
+                "Live365",
+                "Live365" + suffix,
+                std::move(live365Stations),
+                parentFolder,
+                true,
+                true);
+        }
+
         if (!rcastStations.empty())
         {
             if (!rcast_import_stations(
@@ -1591,7 +1654,7 @@ namespace
     // and the result list starts below row 3. Every box is sized to its own text.
     void layout_option_rows(HWND dlg)
     {
-        const int checkIds[] = { kIdAllRadio, kIdAllTunein, kIdAllIcecast, kIdAllRcast };
+        const int checkIds[] = { kIdAllRadio, kIdAllTunein, kIdAllIcecast, kIdAllRcast, kIdAllLive365 };
 
         const HWND first = GetDlgItem(dlg, checkIds[0]);
         if (first == nullptr)
@@ -1744,9 +1807,9 @@ namespace
             {
                 // The directory boxes keep their state from the last time.
                 const int services = utag_pane_services_load(dlg);
-                const int ids[] = { kIdAllRadio, kIdAllTunein, kIdAllIcecast, kIdAllRcast };
+                const int ids[] = { kIdAllRadio, kIdAllTunein, kIdAllIcecast, kIdAllRcast, kIdAllLive365 };
 
-                for (int i = 0; i < 4; ++i)
+                for (int i = 0; i < 5; ++i)
                     CheckDlgButton(dlg, ids[i],
                         (services & (1 << i)) != 0 ? BST_CHECKED : BST_UNCHECKED);
             }
@@ -1865,10 +1928,10 @@ namespace
         case WM_DESTROY:
             save_column_widths(dlg);
             {
-                const int ids[] = { kIdAllRadio, kIdAllTunein, kIdAllIcecast, kIdAllRcast };
+                const int ids[] = { kIdAllRadio, kIdAllTunein, kIdAllIcecast, kIdAllRcast, kIdAllLive365 };
                 int services = 0;
 
-                for (int i = 0; i < 4; ++i)
+                for (int i = 0; i < 5; ++i)
                 {
                     if (IsDlgButtonChecked(dlg, ids[i]) == BST_CHECKED)
                         services |= 1 << i;
@@ -1947,6 +2010,13 @@ namespace
             196, 25, 50, 10,
             kIdAllRcast,
             L"RCAST");
+
+        t.item(
+            kButton,
+            BS_AUTOCHECKBOX | WS_TABSTOP,
+            250, 25, 50, 10,
+            kIdAllLive365,
+            L"Live365");
 
         // Filters (positions are set by layout_option_rows).
         t.item(kStatic, SS_LEFT, 8, 41, 30, 10, kIdAllLabelCountry, L"Country:");

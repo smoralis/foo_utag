@@ -113,6 +113,13 @@ static const GUID g_guid_cfg_playlist_rcast =
 
 cfg_string g_cfg_playlist_rcast(g_guid_cfg_playlist_rcast, "RCAST");
 
+// Playlist that receives the stations imported from the Live365 tab.
+// {D6A2F3B1-48E7-4C90-B5D3-1F8C07A9E264}
+static const GUID g_guid_cfg_playlist_live365 =
+{ 0xd6a2f3b1, 0x48e7, 0x4c90, { 0xb5, 0xd3, 0x1f, 0x8c, 0x07, 0xa9, 0xe2, 0x64 } };
+
+cfg_string g_cfg_playlist_live365(g_guid_cfg_playlist_live365, "Live365");
+
 // Playlist that receives every station imported from the "All" tab of the Search
 // window. {C27E8A15-3D96-4B04-A1F8-65B0D9E7234C}
 static const GUID g_guid_cfg_playlist_search_all =
@@ -151,7 +158,7 @@ cfg_string g_cfg_search_all_columns(g_guid_cfg_search_all_columns, "");
 static const GUID g_guid_cfg_search_all_services =
 { 0xdf56de9e, 0x23be, 0x4932, { 0x8d, 0x61, 0x63, 0x15, 0x57, 0x0d, 0x22, 0x7f } };
 
-cfg_int g_cfg_search_all_services(g_guid_cfg_search_all_services, 15);
+cfg_int g_cfg_search_all_services(g_guid_cfg_search_all_services, 31); // 5 directories
 
 // Column widths (pixels, comma separated) of the result table of each Search window
 // tab, as last closed. Empty means the default widths.
@@ -174,6 +181,12 @@ cfg_string g_cfg_icecast_columns(g_guid_cfg_icecast_columns, "");
 static const GUID g_guid_cfg_rcast_columns =
 { 0x62ec1926, 0x3dd4, 0x4b3a, { 0x90, 0x06, 0x11, 0x79, 0x0f, 0x75, 0x7f, 0x49 } };
 cfg_string g_cfg_rcast_columns(g_guid_cfg_rcast_columns, "");
+
+// Column widths of the Live365 tab (Search window / Search panel).
+// {2AA0C4F5-7B6D-492A-9E1C-415441A6B59F}
+static const GUID g_guid_cfg_live365_columns =
+{ 0x2aa0c4f5, 0x7b6d, 0x492a, { 0x9e, 0x1c, 0x41, 0x54, 0x41, 0xa6, 0xb5, 0x9f } };
+cfg_string g_cfg_live365_columns(g_guid_cfg_live365_columns, "");
 
 // The Search panel (Default UI element / Columns UI panel) keeps its own copy of the
 // settings the Search window keeps, so the two do not overwrite each other: the
@@ -203,6 +216,11 @@ cfg_string g_cfg_panel_icecast_columns(g_guid_cfg_panel_icecast_columns, "");
 static const GUID g_guid_cfg_panel_rcast_columns =
 { 0x977dcace, 0x0ae8, 0x435b, { 0x93, 0xd9, 0x79, 0xd4, 0xff, 0xea, 0x65, 0x90 } };
 cfg_string g_cfg_panel_rcast_columns(g_guid_cfg_panel_rcast_columns, "");
+
+// {03E00D69-E424-4A68-9C3C-BD81839EEBAF}
+static const GUID g_guid_cfg_panel_live365_columns =
+{ 0x03e00d69, 0xe424, 0x4a68, { 0x9c, 0x3c, 0xbd, 0x81, 0x83, 0x9e, 0xeb, 0xaf } };
+cfg_string g_cfg_panel_live365_columns(g_guid_cfg_panel_live365_columns, "");
 
 // {A9BDF191-5C97-4881-BA2F-25FBA9BC69BC}
 static const GUID g_guid_cfg_panel_search_all_services =

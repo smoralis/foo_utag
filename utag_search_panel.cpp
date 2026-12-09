@@ -140,6 +140,13 @@ namespace
                     (type == BS_PUSHBUTTON || type == BS_DEFPUSHBUTTON))
                     info.how = follow::move_right;
             }
+            else if (_wcsicmp(cls, L"ComboBox") == 0)
+            {
+                // A drop-down box right of the search box (Live365 genres) keeps its
+                // size and follows the right edge; the search box grows up to it.
+                if (atTop && info.rect.left > client.right / 2)
+                    info.how = follow::move_right;
+            }
             else if (_wcsicmp(cls, L"Edit") == 0 || _wcsicmp(cls, L"Static") == 0)
             {
                 if (atBottom)
@@ -186,9 +193,14 @@ namespace
             case follow::none:             continue;
             }
 
-            SetWindowPos(c.hwnd, nullptr, x, y, (std::max)(w, 1), (std::max)(h, 1),
-                SWP_NOZORDER | SWP_NOACTIVATE);
+            UINT flags = SWP_NOZORDER | SWP_NOACTIVATE;
+            if (c.how == follow::move_bottom || c.how == follow::move_right)
+                flags |= SWP_NOSIZE; // moved only; see the drop-down box note above
+
+            SetWindowPos(c.hwnd, nullptr, x, y, (std::max)(w, 1), (std::max)(h, 1), flags);
         }
+
+        utag_attribution_place(pane);
     }
 
     // The tab strip across the top, the pane in the rest of the panel.
@@ -340,6 +352,7 @@ namespace
 
             state.panes[index] = pane;
             capture_pane_layout(pane, state, index);
+            utag_attribution_attach(pane, index); // after the capture: it places itself
         }
 
         // Panes hidden while the panel was resized catch up when they are shown.

@@ -199,7 +199,7 @@ The component supports four station directories:
 - **Icecast**
 - **RCAST**
 
-You can import stations directly with **File → Utag Input → Import...** (one window with a **Radio Browser**, **TuneIn** and **Icecast** tab; press **Import** and the window closes while the import runs in the background; it remembers the tab you used last), or search and browse directories in **File → Utag Input → Search Directories...**.
+You can import stations directly with **File → Utag Input → Import...** (one window with a **Radio Browser**, **TuneIn** and **Icecast** tab; press **Import** and the window closes while the import runs in the background; it remembers the tab you used last), or search and browse directories in **File → Utag Input → Search Directories...**. Every tab names the directory its stations come from at the bottom-right ("Data from ...", the All tab lists all of them); the name is a link to the directory's official web page (radio-browser.info, tunein.com, dir.xiph.org, dir.rcast.net, live365.com).
 
 ### Radio Browser
 

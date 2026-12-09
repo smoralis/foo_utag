@@ -15,6 +15,7 @@
 //   TuneIn         categories, genres, location, presets, search, recommendations
 //   Icecast        the Icecast directory, filtered locally
 //   RCAST          the RCAST directory, searched server-side
+//   Live365        the Live365 directory, by name or genre
 //
 // Each tab is a child dialog (a "pane", created by a factory in the file that
 // implements it) and is created the first time its tab is opened, so nothing is
@@ -50,6 +51,7 @@ namespace
         pane_tunein,
         pane_icecast,
         pane_rcast,
+        pane_live365,
         pane_count
     };
 
@@ -66,6 +68,7 @@ namespace
         { L"TuneIn", utag_create_tunein_pane },
         { L"Icecast", utag_create_icecast_pane },
         { L"RCAST", utag_create_rcast_pane },
+        { L"Live365", utag_create_live365_pane },
     };
 
     // How a control of a pane follows the pane's size.
@@ -158,6 +161,13 @@ namespace
                         (GetWindowLongW(child, GWL_STYLE) & BS_TYPEMASK) == BS_DEFPUSHBUTTON))
                     info.how = follow::move_right;
             }
+            else if (_wcsicmp(cls, L"ComboBox") == 0)
+            {
+                // A drop-down box right of the search box (Live365 genres) keeps its
+                // size and follows the right edge; the search box grows up to it.
+                if (atTop && info.rect.left > client.right / 2)
+                    info.how = follow::move_right;
+            }
             else if (_wcsicmp(cls, L"Edit") == 0 || _wcsicmp(cls, L"Static") == 0)
             {
                 if (atBottom)
@@ -205,9 +215,14 @@ namespace
             case follow::none:             continue;
             }
 
-            SetWindowPos(c.hwnd, nullptr, x, y, (std::max)(w, 1), (std::max)(h, 1),
-                SWP_NOZORDER | SWP_NOACTIVATE);
+            UINT flags = SWP_NOZORDER | SWP_NOACTIVATE;
+            if (c.how == follow::move_bottom || c.how == follow::move_right)
+                flags |= SWP_NOSIZE; // moved only; see the drop-down box note above
+
+            SetWindowPos(c.hwnd, nullptr, x, y, (std::max)(w, 1), (std::max)(h, 1), flags);
         }
+
+        utag_attribution_place(pane);
     }
 
     // Lays the window out for its current client size.
@@ -311,6 +326,7 @@ namespace
 
             state.panes[index] = pane;
             capture_pane_layout(pane, state, index);
+            utag_attribution_attach(pane, index); // after the capture: it places itself
         }
 
         // Panes hidden while the window was resized catch up when they are shown.
@@ -579,6 +595,8 @@ namespace
             return panel ? g_cfg_panel_tunein_columns : g_cfg_tunein_columns;
         case utag_pane_columns::icecast:
             return panel ? g_cfg_panel_icecast_columns : g_cfg_icecast_columns;
+        case utag_pane_columns::live365:
+            return panel ? g_cfg_panel_live365_columns : g_cfg_live365_columns;
         case utag_pane_columns::rcast:
         default:
             return panel ? g_cfg_panel_rcast_columns : g_cfg_rcast_columns;

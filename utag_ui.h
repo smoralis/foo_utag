@@ -44,7 +44,7 @@ std::string add_to_new_folder_playlist(const std::wstring& folder,
 // preferences; defaults RadioBrowser, Tunein, Icecast and RCAST). Appends `createdPaths` (the new .utag files) to the
 // service's playlist, creating it when missing, and makes it active. Returns a
 // one-line note for the results log. Main thread only.
-enum class utag_service { radio_browser, tunein, icecast, rcast, search_all };
+enum class utag_service { radio_browser, tunein, icecast, rcast, live365, search_all };
 const char* utag_default_playlist_name(utag_service service);
 std::string add_to_service_playlist(utag_service service,
     const std::vector<std::string>& createdPaths, HWND owner);
@@ -96,6 +96,33 @@ HWND utag_create_radio_browse_pane(HWND parent);  // utag_radio_browse.cpp
 HWND utag_create_tunein_pane(HWND parent);        // utag_tunein_browser.cpp
 HWND utag_create_icecast_pane(HWND parent);       // utag_icecast_browse.cpp
 HWND utag_create_rcast_pane(HWND parent);         // utag_rcast_browse.cpp
+HWND utag_create_live365_pane(HWND parent);       // utag_live365.cpp
+
+// One Live365 station found by name (utag_live365.cpp).
+struct live365_hit
+{
+    std::string name;
+    std::string genres;      // "Rock, Classic Rock"
+    std::string description;
+    std::string logo;
+    std::string url;         // first stream address
+    std::string mountId;
+    std::string codec;       // "MP3", "AAC" (empty when not given)
+    int bitrate = 0;         // kbps, 0 when not given
+    std::string homepage;    // the station's page on live365.com
+    json station;            // Radio Browser shaped station object for the importer
+};
+
+// Searches Live365 by station name (HTTPS POST to api.live365.com). Safe to call from a
+// worker thread. Returns false with `error` set on failure; nothing found is success.
+bool live365_search_by_name(const std::string& query, abort_callback& abort,
+    std::vector<live365_hit>& hits, std::string& error);
+
+// The attribution line at the bottom-right of each tab ("Data from Radio Browser", a link
+// to the directory's official page; utag_attribution.cpp). The Search window and the Search
+// panel make it when a tab is created and place it every time the tab is laid out.
+void utag_attribution_attach(HWND pane, int paneIndex);
+void utag_attribution_place(HWND pane);
 
 // A pane calls this when Esc / its close action should close the whole window.
 void utag_search_window_close(HWND pane);
@@ -120,7 +147,8 @@ enum class utag_pane_columns
     radio_browser,
     tunein,
     icecast,
-    rcast
+    rcast,
+    live365
 };
 
 bool utag_pane_in_panel(HWND pane);

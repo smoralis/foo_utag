@@ -1181,6 +1181,18 @@ namespace
             }
         }
 
+        // Live365 stations: keep the description and the station's mount id, and say where
+        // the station comes from (the genres are already in "genre", from the tags).
+        if (json_text(station, "source") == "Live365")
+        {
+            for (const char* key : { "description", "mount_id", "source" })
+            {
+                const std::string value = json_text(station, key);
+                if (!value.empty())
+                    entry[key] = value;
+            }
+        }
+
         add_country_flag(entry); // countrycode -> countryflag (emoji)
 
         return entry;
@@ -1267,6 +1279,7 @@ namespace
                 ? add_to_service_playlist(
                     m_source == "Icecast Directory" ? utag_service::icecast :
                     m_source == "RCAST Directory" ? utag_service::rcast :
+                    m_source == "Live365" ? utag_service::live365 :
                     utag_service::radio_browser,
                     m_createdPaths, owner)
                 : add_to_new_playlist(
@@ -1456,6 +1469,8 @@ namespace
                 return "RCAST";
             if (m_source.rfind("TuneIn", 0) == 0)
                 return "TuneIn";
+            if (m_source.rfind("Live365", 0) == 0)
+                return "Live365";
             return "Radio Browser";
         }
         bool m_browseWindow = false; // true: service playlist; false: new playlist per import

@@ -2,7 +2,7 @@
 
 DECLARE_COMPONENT_VERSION(
     "utag Input",
-    "1.0.19",
+    "1.0.29",
     "Adds internet radio streams and other remote URLs to the Media Library.\n"
     "\n"
     "Each .utag file is a small JSON stub that stores a stream URL (\"@\") together\n"
@@ -30,9 +30,9 @@ DECLARE_COMPONENT_VERSION(
     "  (name, tag, country, codec and minimum bitrate; pickers list all tags, countries\n"
     "  and codecs), TuneIn (station, artist or song) and Icecast (search terms)\n"
     "- File > Search Directories... - one window with a tab for each way of searching:\n"
-    "  All (Radio Browser, TuneIn, Icecast and RCAST in one list), Radio Browser (top\n"
+    "  All (Radio Browser, TuneIn, Icecast, RCAST and Live365 in one list), Radio Browser (top\n"
     "  lists, tags, countries, languages, codecs, search), TuneIn (categories, genres,\n"
-    "  location, language, your presets, search, recommendations), Icecast and RCAST;\n"
+    "  location, language, your presets, search, recommendations), Icecast, RCAST and Live365;\n"
     "  pick stations to import\n"
     "- Default UI element and Columns UI panel \"Utag Search Directories\": the same\n"
     "  tabs as the Search Directories window, docked in your layout\n"
