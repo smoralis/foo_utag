@@ -42,6 +42,18 @@ namespace
     constexpr UINT_PTR kTimerTheme = 1;
     constexpr UINT kMsgThemeChanged = WM_APP + 41;
 
+    // The panel is built while the user interface is still starting up. Then the main
+    // window and the interface's colours and font may not be available yet, and the
+    // first tab would be made without them (default font and colours), while the tabs
+    // made later get them. So shortly after the panel is created, and again a little
+    // later, the theme is asked for again; if it differs from the one the panes were
+    // made with, the panes are made again. The check is posted first, then repeated
+    // by timer, as how soon the interface is ready depends on the interface.
+    constexpr UINT_PTR kTimerStartup = 2;
+    constexpr UINT kMsgStartupCheck = WM_APP + 42;
+    constexpr int kStartupChecks = 3;
+    constexpr UINT kStartupCheckDelayMs = 700;
+
     // The panel's design size, in dialog units. It only matters until the user
     // interface sizes the window.
     constexpr int kPanelDefaultWidth = kUtagPaneWidth + 16;
@@ -71,6 +83,7 @@ namespace
     {
         fb2k::CCoreDarkModeHooks darkHooks;
         utag_theme theme; // keeps the list font alive while the panel uses it
+        int startupChecksLeft = kStartupChecks;
 
         HWND tab = nullptr;
         std::vector<HWND> panes;
@@ -238,6 +251,37 @@ namespace
             SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
     }
 
+    // True when two themes would make the panes look the same.
+    bool same_theme(const utag_theme& a, const utag_theme& b)
+    {
+        if (a.valid != b.valid)
+            return false;
+        if (!a.valid)
+            return true;
+
+        if (a.text != b.text || a.background != b.background ||
+            a.hasSelection != b.hasSelection ||
+            a.selectionText != b.selectionText ||
+            a.selectionBackground != b.selectionBackground)
+            return false;
+
+        const HFONT fa = (a.font ? a.font->handle : nullptr);
+        const HFONT fb = (b.font ? b.font->handle : nullptr);
+        if ((fa == nullptr) != (fb == nullptr))
+            return false;
+        if (fa == nullptr)
+            return true;
+
+        LOGFONTW la = {};
+        LOGFONTW lb = {};
+        if (GetObjectW(fa, sizeof(la), &la) == 0 || GetObjectW(fb, sizeof(lb), &lb) == 0)
+            return true; // cannot tell: leave the panes as they are
+
+        return la.lfHeight == lb.lfHeight && la.lfWeight == lb.lfWeight &&
+            la.lfItalic == lb.lfItalic && la.lfCharSet == lb.lfCharSet &&
+            wcscmp(la.lfFaceName, lb.lfFaceName) == 0;
+    }
+
     // The user interface's font for the panel's own controls (the tab strip). The panes
     // set the font of their controls themselves when they are created.
     void apply_host_font(HWND host, panel_state& state)
@@ -373,6 +417,9 @@ namespace
                 ? state->wanted : 0;
             state->wanted = wanted;
             select_pane(host, *state, wanted, false);
+
+            // See kMsgStartupCheck.
+            PostMessageW(host, kMsgStartupCheck, 0, 0);
             return FALSE;
         }
 
@@ -430,6 +477,21 @@ namespace
             SetTimer(host, kTimerTheme, 200, nullptr);
             return TRUE;
 
+        case kMsgStartupCheck:
+            if (state != nullptr && state->startupChecksLeft > 0)
+            {
+                --state->startupChecksLeft;
+
+                // Panes made with a different theme than the interface has now are
+                // made again (nothing has been typed into them this early).
+                if (!same_theme(utag_get_theme(), state->theme))
+                    rebuild_panes(host, *state);
+
+                if (state->startupChecksLeft > 0)
+                    SetTimer(host, kTimerStartup, kStartupCheckDelayMs, nullptr);
+            }
+            return TRUE;
+
         case WM_TIMER:
             if (wp == kTimerTheme && state != nullptr)
             {
@@ -437,10 +499,17 @@ namespace
                 rebuild_panes(host, *state);
                 return TRUE;
             }
+            if (wp == kTimerStartup && state != nullptr)
+            {
+                KillTimer(host, kTimerStartup);
+                PostMessageW(host, kMsgStartupCheck, 0, 0);
+                return TRUE;
+            }
             break;
 
         case WM_DESTROY:
             KillTimer(host, kTimerTheme);
+            KillTimer(host, kTimerStartup);
             break;
 
         case WM_NCDESTROY:
