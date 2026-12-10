@@ -188,6 +188,12 @@ static const GUID g_guid_cfg_live365_columns =
 { 0x2aa0c4f5, 0x7b6d, 0x492a, { 0x9e, 0x1c, 0x41, 0x54, 0x41, 0xa6, 0xb5, 0x9f } };
 cfg_string g_cfg_live365_columns(g_guid_cfg_live365_columns, "");
 
+// File name pattern (title formatting) for .utag files made from local audio files.
+// {42C3C913-E8BA-4848-8653-266627276D3C}
+static const GUID g_guid_cfg_local_filename =
+{ 0x42c3c913, 0xe8ba, 0x4848, { 0x86, 0x53, 0x26, 0x66, 0x27, 0x27, 0x6d, 0x3c } };
+cfg_string g_cfg_local_filename(g_guid_cfg_local_filename, "");
+
 // The Search panel (Default UI element / Columns UI panel) keeps its own copy of the
 // settings the Search window keeps, so the two do not overwrite each other: the
 // column widths of each tab and the ticked directories of the All tab. Empty (or

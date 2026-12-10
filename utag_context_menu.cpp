@@ -1,6 +1,8 @@
 #include "utag_ui.h"
 #include "utag_radio.h"
 
+#include <cmath>
+
 // -----------------------------------------------------------------------------
 // Playlist context-menu command: create one .utag file per selected track.
 // -----------------------------------------------------------------------------
@@ -104,12 +106,60 @@ void remove_logos_for_selection(const std::vector<std::string>& paths)
     console::printf("[foo_utag] removed %u station logo(s)", removed);
 }
 
+// The file name pattern for local audio files (Preferences, title formatting), compiled;
+// null when none is set.
+titleformat_object::ptr compile_filename_pattern()
+{
+    const std::wstring wide = trim_wide(utf8_to_wide(g_cfg_local_filename.get_ptr()));
+    titleformat_object::ptr script;
+
+    if (!wide.empty())
+    {
+        try
+        {
+            titleformat_compiler::get()->compile_safe_ex(script, wide_to_utf8(wide).c_str());
+        }
+        catch (...)
+        {
+            script.release();
+        }
+    }
+
+    return script;
+}
+
+// The pattern's result for a local audio file; empty when there is no pattern, the entry
+// is a stream, or the pattern gives nothing for this track.
+std::string pattern_file_name(
+    const metadb_handle_ptr& handle,
+    const std::string& url,
+    const titleformat_object::ptr& script)
+{
+    if (script.is_empty() || !is_local_file_reference(url))
+        return {};
+
+    pfc::string8 formatted;
+    try
+    {
+        handle->format_title(nullptr, formatted, script, nullptr);
+    }
+    catch (...)
+    {
+        return {};
+    }
+
+    return wide_to_utf8(trim_wide(utf8_to_wide(formatted.get_ptr())));
+}
+
 // One selected playlist entry, captured on the main thread so the worker thread
 // never touches metadb handles.
 struct create_item
 {
     std::string url;
     std::string filenameLabel;
+    bool local = false;            // a local audio file (not a stream URL)
+    std::string fileBase;          // wanted file name (without .utag); empty = use filenameLabel
+    double duration = 0.0;         // seconds; only for local audio files (0 = unknown)
     json station = json::object(); // built from the entry's own tags
 };
 
@@ -121,8 +171,8 @@ class create_utag_task : public threaded_process_callback
 public:
     create_utag_task(std::vector<create_item> items, std::wstring folder,
         bool radioBrowserLookup, std::vector<std::string> preLog,
-        unsigned preSkipped, unsigned preFailed)
-        : m_items(std::move(items)), m_folder(std::move(folder)),
+        unsigned preSkipped, unsigned preFailed, std::wstring exactPath = std::wstring())
+        : m_items(std::move(items)), m_folder(std::move(folder)), m_exactPath(std::move(exactPath)),
         m_rbLookup(radioBrowserLookup), m_logEntries(std::move(preLog)),
         m_skipped(preSkipped), m_failed(preFailed) {
     }
@@ -250,7 +300,7 @@ private:
         // the .utag (tags from the playlist entry that Radio Browser does not
         // provide are kept); otherwise, or if the lookup fails, the entry's own
         // tags are used as before.
-        if (m_rbLookup)
+        if (m_rbLookup && !item.local) // a local file is not a radio station
         {
             const std::string shown = item.filenameLabel.empty() ? item.url : item.filenameLabel;
             status.set_item(("Searching Radio Browser: " + shown).c_str());
@@ -286,19 +336,40 @@ private:
             }
         }
 
-        const std::wstring safeName = make_safe_filename_base(item.filenameLabel);
+        const std::wstring safeName = make_safe_filename_base(
+            item.fileBase.empty() ? item.filenameLabel : item.fileBase);
         station["@"] = item.url;
         if (relative_refs_enabled())
             station["@"] = make_relative_reference(item.url, wide_to_utf8(m_folder));
         add_country_flag(station);
-        if (!station.contains("utag source"))
-            station["utag source"] = fromRadioBrowser ? "Radio Browser" : "Playlist";
-        if (!station.contains("album"))
-            station["album"] = "Stream";
+        // Only streams get a source and the "Stream" album; a local file keeps just its own
+        // tags (so nothing overrides its ALBUM or TITLE).
+        if (!item.local)
+        {
+            if (!station.contains("utag source"))
+                station["utag source"] = fromRadioBrowser ? "Radio Browser" : "Playlist";
+            if (!station.contains("album"))
+                station["album"] = "Stream";
+        }
+        if (item.duration > 0.0 && !station.contains("duration"))
+            station["duration"] = std::floor(item.duration * 1000.0 + 0.5) / 1000.0; // ms precision
         const std::string contents = json::array({ station }).dump(4, ' ', false,
             json::error_handler_t::replace) + "\n";
 
-        if (write_unique_utag(m_folder, safeName, contents, m_outputPath))
+        bool written = false;
+        if (!m_exactPath.empty())
+        {
+            // The name was chosen in the Save As dialog (which asked about replacing).
+            m_outputPath = wide_to_utf8(m_exactPath);
+            write_utag_exact(m_exactPath, contents);
+            written = true;
+        }
+        else
+        {
+            written = write_unique_utag(m_folder, safeName, contents, m_outputPath);
+        }
+
+        if (written)
         {
             m_createdPaths.emplace_back(m_outputPath);
             ++m_created;
@@ -318,6 +389,7 @@ private:
 
     std::vector<create_item> m_items;
     std::wstring m_folder;
+    std::wstring m_exactPath; // set: write exactly this file instead of "<folder>\\<name>.utag"
     bool m_rbLookup = false;
     bool m_cancelled = false;
 
@@ -335,8 +407,11 @@ private:
 // background task that does the Radio Browser lookups and writes the files.
 static void create_utag_files_in_folder(
     metadb_handle_list_cref data,
-    const std::wstring& folder)
+    const std::wstring& folder,
+    const std::wstring& exactPath = std::wstring())
 {
+    const titleformat_object::ptr namePattern = compile_filename_pattern();
+
     unsigned skipped = 0;
     unsigned failed = 0;
     std::vector<std::string> logEntries;
@@ -365,6 +440,7 @@ static void create_utag_files_in_folder(
 
         create_item item;
         item.url = url;
+        item.local = is_local_file_reference(url);
         try
         {
             file_info_impl trackInfo;
@@ -379,20 +455,40 @@ static void create_utag_files_in_folder(
                     trackInfo,
                     { "station", "station name", "stationname", "icy-name", "radio", "name" });
                 trackTitle = find_track_metadata(trackInfo, { "title" });
+
+                // A local audio file has a known length: keep it in the .utag, so the
+                // playlist and library show the duration without opening the file.
+                // (Streams have no length.)
+                if (is_local_file_reference(url))
+                {
+                    const double length = trackInfo.get_length();
+                    if (length > 0.0)
+                        item.duration = length;
+                }
             }
             catch (...)
             {
                 // Some entries may not expose metadata; use URL fallback.
             }
 
+            // The file name of a local audio file follows the Preferences pattern when one
+            // is set; the "name" tag below keeps the usual value.
+            item.fileBase = pattern_file_name(data[i], url, namePattern);
+
             item.filenameLabel = stationName;
             if (item.filenameLabel.empty()) item.filenameLabel = trackTitle;
             if (item.filenameLabel.empty()) item.filenameLabel = basename_from_path(url);
             if (item.filenameLabel.empty()) item.filenameLabel = "Station";
 
+            // A stream gets a station name and title. A local audio file gets neither: its
+            // own tags are copied below as they are, and nothing is added that could
+            // override them (a "title" or "name" written here would replace TITLE).
             json& station = item.station;
-            station["name"] = stationName.empty() ? item.filenameLabel : stationName;
-            if (!trackTitle.empty()) station["title"] = trackTitle;
+            if (!item.local)
+            {
+                station["name"] = stationName.empty() ? item.filenameLabel : stationName;
+                if (!trackTitle.empty()) station["title"] = trackTitle;
+            }
 
             // Copy any other metadata fields and preserve multi-values.
             for (t_size m = 0; m < trackInfo.meta_get_count(); ++m)
@@ -401,7 +497,7 @@ static void create_utag_files_in_folder(
                 if (metaName == nullptr || *metaName == '\0') continue;
                 const std::string key(metaName);
                 const std::string lower = lowercase_ascii(key);
-                if (is_reserved_key(key) || lower == "title") continue;
+                if (is_reserved_key(key) || (!item.local && lower == "title")) continue;
                 const t_size count = trackInfo.meta_enum_value_count(m);
                 if (count == 0) continue;
                 json values = json::array();
@@ -431,7 +527,7 @@ static void create_utag_files_in_folder(
     const bool lookup = g_cfg_ctx_rb_lookup;
     service_ptr_t<threaded_process_callback> task =
         new service_impl_t<create_utag_task>(std::move(items), folder, lookup,
-            std::move(logEntries), skipped, failed);
+            std::move(logEntries), skipped, failed, exactPath);
 
     // Modeless: foobar2000 stays usable; the progress window only shows up
     // when the lookups take a moment.
@@ -859,6 +955,51 @@ public:
         }
         catch (...)
         {
+        }
+
+        // One local audio file: a Save As dialog with the name filled in, so the .utag file
+        // can be named right there. The name offered follows the Preferences pattern for
+        // local files when one is set, else the track's title (or file name).
+        if (data.get_count() == 1)
+        {
+            const char* path = data[0]->get_path();
+            if (path != nullptr && *path != '\0' && !is_utag_path(path) &&
+                is_local_file_reference(path))
+            {
+                const std::string url(path);
+                std::string suggested = pattern_file_name(data[0], url, compile_filename_pattern());
+
+                if (suggested.empty())
+                {
+                    try
+                    {
+                        file_info_impl info;
+                        data[0]->get_info(info);
+                        suggested = find_track_metadata(info, { "title" });
+                    }
+                    catch (...)
+                    {
+                    }
+                }
+
+                if (suggested.empty())
+                    suggested = basename_from_path(url);
+
+                std::wstring fullPath;
+                if (!pick_utag_save_path(core_api::get_main_window(), lastDir,
+                    make_safe_filename_base(suggested), fullPath))
+                    return;
+
+                const size_t slash = fullPath.find_last_of(L"\\/");
+                const std::wstring chosenFolder =
+                    slash == std::wstring::npos ? std::wstring() : fullPath.substr(0, slash);
+
+                g_cfg_last_dir.set_string(
+                    pfc::stringcvt::string_utf8_from_wide(chosenFolder.c_str()).get_ptr());
+
+                create_utag_files_in_folder(data, chosenFolder, fullPath);
+                return;
+            }
         }
 
         std::wstring folder;

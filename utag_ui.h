@@ -6,6 +6,16 @@
 
 // ---- utag_ui_util.cpp
 bool pick_folder(HWND owner, const std::wstring& startDir, std::wstring& result);
+
+// Save As dialog for one .utag file: opens in startDir with `suggestedName` (without the
+// extension) filled in, asks before replacing a file. `result` is the chosen full path
+// (always ending in .utag). False when cancelled.
+bool pick_utag_save_path(HWND owner, const std::wstring& startDir,
+    const std::wstring& suggestedName, std::wstring& result);
+
+// Writes `contents` to exactly `fullPath`, replacing a file that is already there (the
+// Save As dialog has asked). Throws std::runtime_error on I/O errors.
+void write_utag_exact(const std::wstring& fullPath, const std::string& contents);
 bool get_default_folder(std::wstring& folder, bool forcePick);
 
 // Folder of foobar2000.exe (no trailing backslash); empty if unknown.

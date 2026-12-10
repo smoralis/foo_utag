@@ -21,7 +21,11 @@
 //   POST /v2/search   body {"title": "<name>"} or {"genres": [<sub-genre id>]};
 //                     answers a list (or { stations: [...] }) of stations:
 //                     { station-name, stream_urls: [{ url }] | stream-url,
+//                       listening-urls: [{ url, encoding, bitrate }], slug,
 //                       mount-id, logo, description, genres: [{ name }] }
+//                     The first of listening-urls is the stream address, so its
+//                     encoding and bitrate are the station's format. A station's page
+//                     is https://live365.com/station/<slug>-<mount-id>.
 //
 // This file has the HTTPS requests (WinHTTP: the SDK's HTTP client has no JSON POST),
 // the Live365 tab of the Search window, and the name search that the All tab uses.
@@ -534,8 +538,11 @@ namespace
     {
         fb2k::CCoreDarkModeHooks darkHooks;
         std::vector<live365_genre> genres; // combo item i + 1 is genres[i]
-        std::vector<live365_hit> hits;     // the rows of the table
+        std::vector<live365_hit> hits;     // all the stations found
+        std::vector<size_t> visible;       // table row -> index in hits (the filtered rows)
         std::string query;                 // what the rows were searched for
+        std::string searched;              // the search box's text at that search
+        std::string filter;                // typed after the search: narrows the rows shown
         utag_sort_state sort;
     };
 
@@ -584,17 +591,71 @@ namespace
         }
     }
 
+    // Inline filter: the words typed (lower case, split at spaces) must all occur in the
+    // station's name, genres, format, bitrate or description.
+    std::vector<std::string> filter_words(const std::string& filter)
+    {
+        std::vector<std::string> words;
+        std::string current;
+
+        for (const char c : lowercase_ascii(filter))
+        {
+            if (c == ' ' || c == '\t')
+            {
+                if (!current.empty())
+                    words.push_back(std::move(current)), current.clear();
+            }
+            else
+            {
+                current += c;
+            }
+        }
+
+        if (!current.empty())
+            words.push_back(std::move(current));
+
+        return words;
+    }
+
+    bool matches_filter(const live365_hit& hit, const std::vector<std::string>& words)
+    {
+        if (words.empty())
+            return true;
+
+        const std::string haystack = lowercase_ascii(hit.name + " " + hit.genres + " " +
+            hit.codec + " " + (hit.bitrate > 0 ? std::to_string(hit.bitrate) : std::string()) +
+            " " + hit.description);
+
+        for (const std::string& word : words)
+        {
+            if (haystack.find(word) == std::string::npos)
+                return false;
+        }
+
+        return true;
+    }
+
     void render(HWND dlg, live365_state& state)
     {
         const HWND list = GetDlgItem(dlg, kIdLvList);
 
         SendMessageW(list, WM_SETREDRAW, FALSE, 0);
         utag_listview_clear(list);
+        state.visible.clear();
 
-        for (const live365_hit& hit : state.hits)
+        const std::vector<std::string> words = filter_words(state.filter);
+
+        for (size_t i = 0; i < state.hits.size(); ++i)
+        {
+            const live365_hit& hit = state.hits[i];
+            if (!matches_filter(hit, words))
+                continue;
+
+            state.visible.push_back(i);
             utag_listview_append(list, { wide(hit.name), wide(hit.genres), wide(hit.codec),
                 hit.bitrate > 0 ? std::to_wstring(hit.bitrate) : std::wstring(),
                 wide(hit.description) });
+        }
 
         utag_listview_show_sort(list, state.sort);
         SendMessageW(list, WM_SETREDRAW, TRUE, 0);
@@ -615,11 +676,12 @@ namespace
         if (column < 0 || column > 4 || state.hits.empty()) // Station .. Description
             return;
 
+        // The selection is remembered by station (a row is a place in the filtered view).
         std::vector<char> wasSelected(state.hits.size(), 0);
         for (const int row : utag_listview_selected(list))
         {
-            if (row >= 0 && static_cast<size_t>(row) < wasSelected.size())
-                wasSelected[static_cast<size_t>(row)] = 1;
+            if (row >= 0 && static_cast<size_t>(row) < state.visible.size())
+                wasSelected[state.visible[static_cast<size_t>(row)]] = 1;
         }
 
         utag_sort_click(state.sort, column);
@@ -629,9 +691,9 @@ namespace
         render(dlg, state);
 
         std::vector<int> rows;
-        for (size_t n = 0; n < order.size(); ++n)
+        for (size_t n = 0; n < state.visible.size(); ++n)
         {
-            if (wasSelected[order[n]])
+            if (wasSelected[order[state.visible[n]]])
                 rows.push_back(static_cast<int>(n));
         }
 
@@ -703,6 +765,8 @@ namespace
 
         state.hits = std::move(hits);
         state.query = text.empty() ? (genre != nullptr ? genre->name : std::string()) : text;
+        state.searched = text; // what is typed from now on (differently) filters the rows
+        state.filter.clear();
 
         if (state.sort.column < 0)
             state.sort.column = 0; // by station name until a header is clicked
@@ -710,10 +774,33 @@ namespace
         sort_hits(state);
         render(dlg, state);
 
-        set_status(dlg, std::to_string(state.hits.size()) + " stations.");
+        set_status(dlg, std::to_string(state.hits.size()) + " stations. Type to filter them.");
 
         if (!state.hits.empty())
             SetFocus(GetDlgItem(dlg, kIdLvList));
+    }
+
+    // Typing in the search box (other than the text the rows were searched for) narrows the
+    // rows shown; Enter still searches Live365. The stations are in memory, so it is instant.
+    void apply_filter(HWND dlg, live365_state& state)
+    {
+        if (state.hits.empty())
+            return;
+
+        const std::string text = read_search(dlg);
+        const std::string filter = (text == state.searched) ? std::string() : text;
+
+        if (filter == state.filter)
+            return;
+
+        state.filter = filter;
+        render(dlg, state);
+
+        if (filter.empty())
+            set_status(dlg, std::to_string(state.hits.size()) + " stations. Type to filter them.");
+        else
+            set_status(dlg, std::to_string(state.visible.size()) + " of " +
+                std::to_string(state.hits.size()) + " stations match. Press Enter to search Live365 for it.");
     }
 
     void import_selected(HWND dlg, live365_state& state)
@@ -722,8 +809,8 @@ namespace
 
         for (const int row : utag_listview_selected(GetDlgItem(dlg, kIdLvList)))
         {
-            if (row >= 0 && static_cast<size_t>(row) < state.hits.size())
-                stations.push_back(state.hits[static_cast<size_t>(row)].station);
+            if (row >= 0 && static_cast<size_t>(row) < state.visible.size())
+                stations.push_back(state.hits[state.visible[static_cast<size_t>(row)]].station);
         }
 
         if (stations.empty())
@@ -767,7 +854,7 @@ namespace
             }
 
             SendDlgItemMessageW(dlg, kIdLvSearch, EM_SETCUEBANNER, TRUE,
-                reinterpret_cast<LPARAM>(L"Station name, then press Enter (or choose a genre)"));
+                reinterpret_cast<LPARAM>(L"Station name, then press Enter (or choose a genre); typing filters the list"));
 
             fill_genres(dlg, *state);
 
@@ -799,7 +886,12 @@ namespace
             const int code = HIWORD(wp);
 
             if (id == kIdLvSearch)
-                return TRUE; // typing only; the search runs on Enter
+            {
+                // Typing filters the rows shown; the search itself runs on Enter.
+                if (code == EN_CHANGE)
+                    apply_filter(dlg, *state);
+                return TRUE;
+            }
 
             if (id == kIdLvGenre)
             {

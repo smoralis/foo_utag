@@ -69,6 +69,7 @@ extern cfg_string g_cfg_rbb_columns;
 extern cfg_string g_cfg_tunein_columns;
 extern cfg_string g_cfg_icecast_columns;
 extern cfg_string g_cfg_live365_columns;
+extern cfg_string g_cfg_local_filename;
 extern cfg_string g_cfg_rcast_columns;
 extern cfg_int g_cfg_search_all_services;
 extern cfg_string g_cfg_panel_all_columns;

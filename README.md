@@ -30,8 +30,8 @@ A `.utag` file stores a source URL and metadata. foobar2000 can scan and tag the
 - **Media Library support:** `.utag` files can be scanned without connecting to the stream.
 - **Editable metadata:** tag changes are saved in the `.utag` JSON file.
 - **Stream URL access:** the URL is available in Properties as the reserved `@` field and can be displayed with `%__@%`.
-- **Multiple ways to add stations:** create files from playlist tracks, enter a stream URL, or import stations from Radio Browser, TuneIn, Icecast and RCAST.
-- **Directory search:** search all supported directories together or browse each directory separately.
+- **Multiple ways to add stations:** create files from playlist tracks, enter a stream URL, or import stations from Radio Browser, TuneIn and Icecast by search terms, or pick them in the Radio Browser, TuneIn, Icecast, RCAST and Live365 directories.
+- **Directory search:** search all five supported directories together or browse each directory separately. Every tab credits its directory with a link to the official page.
 - **Station artwork:** assign a logo manually or download the station favicon.
 - **Playlist integration:** imported stations are added to configurable playlists.
 - **Local audio references:** a `.utag` file can reference a local audio file without changing its embedded metadata.
@@ -73,6 +73,7 @@ Replace the example URL with the actual stream URL.
 | `name` | Optional station display name. A non-empty value takes priority. |
 | `display_name` | Fallback display name when `name` is missing or empty. |
 | `title` | Optional title metadata. Defaults to the display name when not supplied. |
+| `duration` | Optional length in seconds (for example `215.4`), used as the item's length. It is also shown as a `duration` tag. Written when a `.utag` file is created from a local audio file. |
 | Other scalar fields | Exposed as metadata values. |
 | Arrays of scalar values | Can represent multiple metadata values. |
 
@@ -110,12 +111,23 @@ Files are never overwritten. If a filename already exists, a number is added, fo
 1. Select one or more tracks in a playlist.
 2. Open the playlist context menu.
 3. Under **Tagging**, choose one of:
-   - **Create utag files...** — choose a destination folder. The last folder used is remembered.
+   - **Create utag files...** — choose a destination folder (the last folder used is remembered). When a single local audio file is selected, a **Save As** dialog opens instead, with the file name filled in, so you can name the file right there.
    - **Create utag files in default folder** — use the configured default folder without asking.
 4. Check the results window for the output paths.
 5. The created files are added to the configured **New utags** playlist, which becomes active.
 
 If the default folder has not been set, or no longer exists, you are asked to choose one.
+
+#### File names
+
+A `.utag` file is named after the station name (`station` or `name` tag), else the track's title, else the audio file's name. Characters that Windows does not allow in file names are replaced by `_`, and a name that is already taken gets a numeric suffix (` (2)`, ` (3)`, ...).
+
+For **local audio files** you can choose the name yourself:
+
+- **Title formatting pattern:** in **Preferences → Tools → Utag Input → Messages and files → Local files**, enter a pattern such as `%artist% - %title%`. Path separators in the result are replaced by `_`, so the file always goes in the chosen folder. It is used by both commands, for local files only; streams keep the naming above. Leave it empty to keep the default. A track for which the pattern gives nothing falls back to the default name.
+- **Save As dialog:** with **Create utag files...** and exactly one local audio file selected, the dialog is filled in with the pattern's result (or the default name) and you can type any name. If you pick a file that exists, you are asked before it is replaced.
+
+The `name` tag inside the file is not affected by the file name pattern.
 
 #### Radio Browser lookup
 
@@ -127,7 +139,9 @@ When enabled, each track URL is looked up before the file is created:
 - If no station is found, or the lookup fails, the track's own tags are used and the result is reported.
 - Lookups run in the background and can be cancelled with **Abort**. Files already created are kept.
 
-The component derives the station name and title from the selected tracks and copies other metadata, including multi-value tags. Existing files are not overwritten; duplicate names receive a numeric suffix.
+The component derives the station name and title from the selected tracks and copies other metadata, including multi-value tags. It also adds `utag source` and, when the track has none, `album` = `Stream`.
+
+**Local audio files are different:** for a local file the component copies only the track's own tags, as they are, plus `@` and `duration`. It does not add `name`, `title`, `utag source` or the `Stream` album, so nothing overrides the file's own `TITLE` or `ALBUM`, and no Radio Browser lookup is made for it. Existing files are not overwritten; duplicate names receive a numeric suffix.
 
 Tracks that are already `.utag` files are skipped. Tracks without usable metadata may use a title- or URL-based filename.
 
@@ -157,6 +171,8 @@ A `.utag` file can also point to a local audio file. For example:
 ```
 
 The `@` field identifies the audio file. Playback, technical information and artwork are obtained from the referenced file.
+
+When the playlist commands create a `.utag` file from a local audio file, the track's length is saved in the `duration` field (in seconds, to the millisecond), so the length is known without opening the audio file. Streams have no length, so no `duration` is written for them. Existing `.utag` files are not changed; add `"duration": 215.4` by hand if you want it.
 
 #### Relative file references
 
@@ -192,14 +208,15 @@ Artwork is different: artwork reading is supported, but editing is delegated to 
 
 ## Importing and browsing directories
 
-The component supports four station directories:
+The component supports five station directories:
 
 - **Radio Browser**
 - **TuneIn**
 - **Icecast**
 - **RCAST**
+- **Live365**
 
-You can import stations directly with **File → Utag Input → Import...** (one window with a **Radio Browser**, **TuneIn** and **Icecast** tab; press **Import** and the window closes while the import runs in the background; it remembers the tab you used last), or search and browse directories in **File → Utag Input → Search Directories...**. Every tab names the directory its stations come from at the bottom-right ("Data from ...", the All tab lists all of them); the name is a link to the directory's official web page (radio-browser.info, tunein.com, dir.xiph.org, dir.rcast.net, live365.com).
+You can import stations directly with **File → Utag Input → Import...** (one window with a **Radio Browser**, **TuneIn** and **Icecast** tab; press **Import** and the window closes while the import runs in the background; it remembers the tab you used last), or search and browse directories in **File → Utag Input → Search Directories...**. Every tab names the directory its stations come from at the bottom-right ("Data from ...", the All tab lists all of them); the name is a link to the directory's official web page (radio-browser.info, tunein.com, dir.xiph.org, dir.rcast.net, live365.com). RCAST and Live365 have no tab in the Import window; browse them in the Search window or search them from the All tab.
 
 ### Radio Browser
 
@@ -345,19 +362,40 @@ Select stations and choose **Import selected**, or double-click a station. Durin
 
 Imported files are appended to the configured `RCAST` playlist, which becomes active.
 
+### Live365
+
+#### Browse stations
+
+Open **File → Utag Input → Search Directories...** and select **Live365**.
+
+The tab opens empty. Type a station name, or choose a genre, and press **Enter** or **Search**:
+
+- **Name only:** Live365 is searched by station name.
+- **Genre only:** the genre box lists Live365's genres and sub-genres in A–Z order (for example `Rock > Classic Rock`); choosing one lists its stations.
+- **Name and genre:** the name search is narrowed to stations whose genres match.
+
+The genre list is downloaded once per foobar2000 session in the background, without a progress window, so the tab opens at once. Until it arrives the status line says so, and searching by name already works. If the download fails, the status line shows the error.
+
+**Filtering the results:** once stations are listed, typing in the search box narrows them as you type. Each word you type must occur in the station's name, genres, format, bitrate or description (for example `jazz 128` or `mp3 smooth`). Press **Enter** to search Live365 for the text instead, or clear the box (**Esc**) to see all the results again. Importing and sorting work on the rows that are shown.
+
+The list shows each station's name, genres, format (MP3 or AAC), bitrate and description. Click a column header to sort (Bitrate sorts by number); column widths are remembered. Select stations and choose **Import selected**, or double-click a station. Imported files are appended to the configured `Live365` playlist, which becomes active.
+
+Each file gets the station's stream URL, genres, description, logo, format, bitrate and a link to its page on live365.com, plus the station's Live365 mount id. See [Tags provided by each directory](#tags-provided-by-each-directory).
+
 ## The Search window and panel
 
 ### Search window
 
-Choose **File → Utag Input → Search Directories...** to open one window with five tabs:
+Choose **File → Utag Input → Search Directories...** to open one window with six tabs:
 
 | Tab | Purpose |
 |---|---|
-| **All** | Search Radio Browser, TuneIn, Icecast and RCAST together. |
+| **All** | Search Radio Browser, TuneIn, Icecast, RCAST and Live365 together. |
 | **Radio Browser** | Browse Radio Browser directly. |
 | **TuneIn** | Browse TuneIn directly. |
 | **Icecast** | Browse the Icecast directory. |
 | **RCAST** | Search and browse RCAST. |
+| **Live365** | Search Live365 by name or genre. |
 
 Each tab displays a station list with columns appropriate to its directory. The Radio Browser tab shows name, codec, bitrate, clicks, votes, country and tags, and number columns (bitrate, clicks, votes and TuneIn's reliability) are right-aligned. Double-click a row to open it or import it. A tab is built, and its directory loaded, the first time you open it.
 
@@ -380,7 +418,7 @@ The **All** tab searches the supported directories in one combined list.
 3. Press **Enter** or **Search**.
 4. Select one or more results and choose **Import selected**. You can also double-click a row or press **Enter** in the list.
 
-Rows show the source (`[Radio Browser]`, `[TuneIn]`, `[Icecast]` or `[RCAST]`), station name and the genre, format, bitrate, clicks, votes, reliability, country and now-playing information the directory provides. Clicks and votes come from Radio Browser, and reliability (a percentage) from TuneIn; the other directories leave those cells empty. Results are sorted by station name initially.
+Rows show the source (`[Radio Browser]`, `[TuneIn]`, `[Icecast]`, `[RCAST]` or `[Live365]`), station name and the genre, format, bitrate, clicks, votes, reliability, country and now-playing information the directory provides. Clicks and votes come from Radio Browser, and reliability (a percentage) from TuneIn; the other directories leave those cells empty. Results are sorted by station name initially.
 
 #### How each directory is searched
 
@@ -388,6 +426,7 @@ Rows show the source (`[Radio Browser]`, `[TuneIn]`, `[Icecast]` or `[RCAST]`), 
 - **TuneIn:** searches stations only.
 - **Icecast:** matches every search word against station name, genre, codec, description and current song. The directory is downloaded the first time and kept for the session.
 - **RCAST:** uses its server-side search and follows all result pages. A broad search can take time.
+- **Live365:** searches station names. To list a genre, use the Live365 tab.
 
 If two directories list the same stream, it appears once and the Radio Browser entry is preferred. TuneIn results are not deduplicated against the other directories because TuneIn does not provide a direct stream URL until import.
 
@@ -397,9 +436,9 @@ If one directory fails, the others can still return results. The status line ide
 
 Filters are applied to the combined results after the search. Leave a filter empty to disable it.
 
-- **Country:** every entered word must match. Radio Browser uses the station's country name and code. Other directories do not provide a country field, so the station name and description are searched instead.
-- **Genre:** every entered word must match. Radio Browser uses tags; Icecast uses genre; RCAST uses the genre labels in its directory listing when available. TuneIn and RCAST entries without labels are matched against station name and description.
-- **Bitrate min to max (kbps):** set either or both limits. Only Radio Browser and Icecast provide bitrate values, so TuneIn and RCAST results are excluded when a bitrate filter is active.
+- **Country:** every entered word must match. Radio Browser uses the station's country name and code. Other directories (TuneIn, Icecast, RCAST and Live365) do not provide a country field, so the station name and description are searched instead.
+- **Genre:** every entered word must match. Radio Browser uses tags; Icecast and Live365 use genre; RCAST uses the genre labels in its directory listing when available. TuneIn and RCAST entries without labels are matched against station name and description.
+- **Bitrate min to max (kbps):** set either or both limits. Radio Browser, Icecast and Live365 provide bitrate values, so TuneIn and RCAST results are excluded when a bitrate filter is active.
 - **Max results:** optionally limit the number of displayed stations. When no other filter is set, Radio Browser is also asked to return only that number to speed up large searches. The status line reports how many results were hidden and whether the list was capped.
 
 #### Narrowing and refreshing results
@@ -428,7 +467,7 @@ RCAST station pages are read for details before import. When several directories
 
 ### Other Search tabs
 
-The Radio Browser, TuneIn, Icecast and RCAST tabs use the browsing and import behaviour described in their respective sections. Their tables support column sorting. Selected stations remain selected when sorting.
+The Radio Browser, TuneIn, Icecast, RCAST and Live365 tabs use the browsing and import behaviour described in their respective sections. Their tables support column sorting. Selected stations remain selected when sorting.
 
 ### Search panel
 
@@ -437,7 +476,7 @@ The Search interface can also be added to your foobar2000 layout.
 - **Default UI:** enable **Layout → Enable layout editing mode**, then add **Utag Search Directories** from the **Utility** category.
 - **Columns UI:** add **Utag Search Directories** from the **Panels** category in **Preferences → Display → Columns UI → Layout**. This panel is only built when the Columns UI SDK header `columns_ui-sdk/ui_extension.h` is found at build time (see [Building from source](#building-from-source)).
 
-The panel has the same five tabs, lists and import behaviour as the Search window. Its size is controlled by the layout. The selected tab is saved.
+The panel has the same six tabs, lists and import behaviour as the Search window. Its size is controlled by the layout. The selected tab is saved.
 
 Differences from the window:
 
@@ -478,35 +517,36 @@ Without a Radio Browser lookup, **Add internet radio url and create utag** write
 
 The table shows the fields written when a provider supplies a non-empty value.
 
-| Tag | Radio Browser | Icecast | TuneIn | TuneIn with details | RCAST |
-|---|:---:|:---:|:---:|:---:|:---:|
-| `@` (stream URL) | ✓ | ✓ | ✓ | ✓ | ✓ |
-| `name` | ✓ | ✓ | ✓ | ✓ | ✓ |
-| `title` (same as name) | ✓ | ✓ | ✓ | ✓ | ✓ |
-| `utag source` | ✓ | ✓ | ✓ | ✓ | ✓ |
-| `album` (`Stream`) | ✓ | ✓ | ✓ | ✓ | ✓ |
-| `genre` | ✓ | ✓ | — | ✓ | ✓ |
-| `country` | ✓ | — | — | — | — |
-| `countrycode` | ✓ | — | — | — | — |
-| `countryflag` | ✓ | — | — | — | — |
-| `language` | ✓ | — | — | — | — |
-| `codec` | ✓ | ✓ | ✓ | ✓ | ✓ |
-| `bitrate` | ✓ | ✓ | ✓ | ✓ | ✓ |
-| `homepage` | ✓ | ✓ | — | — | ✓ |
-| `favicon` (logo URL) | ✓ | — | ✓ | ✓ | ✓ |
-| `stationuuid` | ✓ | — | — | — | — |
-| `stream_tunein_id` | — | — | ✓ | ✓ | — |
-| `location` | — | — | — | ✓ | — |
-| `description` | — | — | — | ✓ | ✓ |
-| `tunein_url` | — | — | — | ✓ | — |
-| `country_region_id` | — | — | — | ✓ | — |
-| `server_type` | — | — | — | — | ✓ |
-| `listeners` | — | — | — | — | ✓ |
-| `sample_rate` | — | — | — | — | ✓ |
-| `audio_channels` | — | — | — | — | ✓ |
-| `stream_source` | — | — | — | — | ✓ |
-| `directory_url` | — | — | — | — | ✓ |
-| `source` (`RCAST`) | — | — | — | — | ✓ |
+| Tag | Radio Browser | Icecast | TuneIn | TuneIn with details | RCAST | Live365 |
+|---|:---:|:---:|:---:|:---:|:---:|:---:|
+| `@` (stream URL) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `name` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `title` (same as name) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `utag source` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `album` (`Stream`) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `genre` | ✓ | ✓ | — | ✓ | ✓ | ✓ |
+| `country` | ✓ | — | — | — | — | — |
+| `countrycode` | ✓ | — | — | — | — | — |
+| `countryflag` | ✓ | — | — | — | — | — |
+| `language` | ✓ | — | — | — | — | — |
+| `codec` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `bitrate` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `homepage` | ✓ | ✓ | — | — | ✓ | ✓ |
+| `favicon` (logo URL) | ✓ | — | ✓ | ✓ | ✓ | ✓ |
+| `stationuuid` | ✓ | — | — | — | — | — |
+| `stream_tunein_id` | — | — | ✓ | ✓ | — | — |
+| `location` | — | — | — | ✓ | — | — |
+| `description` | — | — | — | ✓ | ✓ | ✓ |
+| `tunein_url` | — | — | — | ✓ | — | — |
+| `country_region_id` | — | — | — | ✓ | — | — |
+| `server_type` | — | — | — | — | ✓ | — |
+| `listeners` | — | — | — | — | ✓ | — |
+| `sample_rate` | — | — | — | — | ✓ | — |
+| `audio_channels` | — | — | — | — | ✓ | — |
+| `stream_source` | — | — | — | — | ✓ | — |
+| `directory_url` | — | — | — | — | ✓ | — |
+| `source` (`RCAST` or `Live365`) | — | — | — | — | ✓ | ✓ |
+| `mount_id` | — | — | — | — | — | ✓ |
 
 Additional details:
 
@@ -514,6 +554,7 @@ Additional details:
 - **Icecast:** description and current-song information are used for searching but are not written to the `.utag` file. The importer uses the same tag writer as Radio Browser.
 - **TuneIn:** `location`, `description`, `genre`, `tunein_url` and `country_region_id` require the optional station-details preference. TuneIn does not provide a country code, so no `countryflag` is generated.
 - **RCAST:** station pages are read during import. Available page fields are saved, but now-playing information is not. Country and language are not inferred when the page does not provide them. `listeners` reflects the value at import time. `stream_source` stores the page's displayed **Audio source** (for example `live4.rcast.net:8176/stream`); the `stream.rcast.net` proxy is not used.
+- **Live365:** `genre` contains one value per Live365 genre. `codec` (`MP3` or `AAC`) and `bitrate` come from the stream details Live365 lists for the station, and `homepage` is the station's page on live365.com (`https://live365.com/station/<name>-<mount id>`). `description` and `mount_id` are saved when Live365 provides them. Live365 gives no country or language.
 - **Radio Browser tag lookup:** the Radio Browser column also describes **Search Radio Browser and tag**, **Add internet radio url and create utag** when lookup is enabled, and playlist creation when a lookup finds a station.
 
 ## Station logos and artwork
@@ -628,6 +669,7 @@ You can configure the playlists used by each directory tab and by the creation c
 | TuneIn tab | `Tunein` |
 | Icecast tab | `Icecast` |
 | RCAST tab | `RCAST` |
+| Live365 tab | `Live365` |
 | All tab | `Search all` |
 | New files from playlist creation or Add by URL | `New utags` |
 
@@ -643,6 +685,7 @@ The **Import commands add to the playlists above, not to new playlists** option 
 
 **Local files**
 - **Write local file references as paths relative to the .utag file when creating utag files:** disabled by default. See [Relative file references](#relative-file-references).
+- **File name of utag files made from local audio files:** a title formatting pattern, empty by default. See [File names](#file-names).
 
 Each preferences tab scrolls when the window is too short and expands to the available width.
 
@@ -686,6 +729,7 @@ The component does not connect to a stream during a Media Library metadata scan.
 - TuneIn import and browsing use `opml.radiotime.com` over HTTP. Its OPML service is unofficial and undocumented, so it may change or stop working.
 - The station-name lookup reads HTTP response headers only. It cannot find a name when the server does not send `icy-name` or `ice-name`.
 - Dark mode in the input box requires foobar2000 v2.0 or later. The folder chooser is a Windows dialog and follows the Windows theme.
+- Live365 search and genres use Live365's web API (`api.live365.com`) over HTTPS from a worker thread. The genre list is loaded once per session in the background and is not saved by the component. The format of the API response may change.
 - The Icecast directory is held in memory for the current session and is not saved by the component.
 - Artwork display may be affected by foobar2000's Album Art Viewer cache.
 
@@ -721,6 +765,9 @@ The station-name lookup and Radio Browser and TuneIn features use the SDK `http_
 | `utag_radio_browser.cpp`, `utag_radio_browse.cpp` | Radio Browser import, browsing and URL lookup |
 | `utag_icecast_browse.cpp` | Icecast import and browsing |
 | `utag_rcast_browse.cpp` | RCAST browsing, pagination, filtering and stream import |
+| `utag_live365.cpp` | Live365 API requests, the Live365 tab and the All tab's Live365 search |
+| `utag_import_window.cpp` | The tabbed Import window (the tabs themselves are in the Radio Browser, TuneIn and Icecast files) |
+| `utag_attribution.cpp` | The "Data from ..." attribution link at the bottom of each Search tab |
 | `utag_search_all.cpp` | Combined All-tab search |
 | `utag_search_window.cpp` | Search window, tabs and keyboard handling |
 | `utag_search_panel.cpp` | Default UI and Columns UI Search panel |

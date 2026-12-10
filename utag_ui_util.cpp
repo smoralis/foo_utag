@@ -209,6 +209,102 @@ bool get_default_folder(std::wstring& folder, bool forcePick)
     return true;
 }
 
+bool pick_utag_save_path(
+    HWND owner,
+    const std::wstring& startDir,
+    const std::wstring& suggestedName,
+    std::wstring& result)
+{
+    IFileSaveDialog* dialog = nullptr;
+
+    if (FAILED(CoCreateInstance(
+        CLSID_FileSaveDialog,
+        nullptr,
+        CLSCTX_INPROC_SERVER,
+        IID_PPV_ARGS(&dialog))))
+    {
+        return false;
+    }
+
+    DWORD options = 0;
+    dialog->GetOptions(&options);
+    dialog->SetOptions(options | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST | FOS_OVERWRITEPROMPT);
+    dialog->SetTitle(L"Create utag file");
+
+    const COMDLG_FILTERSPEC types[] = { { L"utag files (*.utag)", L"*.utag" } };
+    dialog->SetFileTypes(1, types);
+    dialog->SetFileTypeIndex(1);
+    dialog->SetDefaultExtension(L"utag");
+    dialog->SetFileName((suggestedName + L".utag").c_str());
+
+    if (!startDir.empty())
+    {
+        IShellItem* folder = nullptr;
+
+        if (SUCCEEDED(SHCreateItemFromParsingName(
+            startDir.c_str(), nullptr, IID_PPV_ARGS(&folder))))
+        {
+            dialog->SetFolder(folder);
+            folder->Release();
+        }
+    }
+
+    bool ok = false;
+
+    if (SUCCEEDED(dialog->Show(owner)))
+    {
+        IShellItem* item = nullptr;
+
+        if (SUCCEEDED(dialog->GetResult(&item)))
+        {
+            PWSTR path = nullptr;
+
+            if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &path)) && path != nullptr)
+            {
+                result = path;
+                CoTaskMemFree(path);
+
+                // The default extension is only added when none was typed; make sure.
+                const size_t length = result.size();
+                if (length < 5 || _wcsicmp(result.c_str() + length - 5, L".utag") != 0)
+                    result += L".utag";
+
+                ok = true;
+            }
+
+            item->Release();
+        }
+    }
+
+    dialog->Release();
+    return ok;
+}
+
+void write_utag_exact(const std::wstring& fullPath, const std::string& contents)
+{
+    HANDLE file = CreateFileW(fullPath.c_str(), GENERIC_WRITE, 0, nullptr,
+        CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE)
+    {
+        std::ostringstream message;
+        message << "Could not create output file (Windows error " << GetLastError() << ").";
+        throw std::runtime_error(message.str());
+    }
+
+    DWORD written = 0;
+    const BOOL ok = WriteFile(file, contents.data(),
+        static_cast<DWORD>(contents.size()), &written, nullptr);
+    const DWORD writeError = ok ? ERROR_SUCCESS : GetLastError();
+    CloseHandle(file);
+
+    if (!ok || written != contents.size())
+    {
+        std::ostringstream message;
+        message << "Could not write output file (Windows error " << writeError << ").";
+        throw std::runtime_error(message.str());
+    }
+}
+
 // Writes `contents` to "<folder>\<safeName>.utag", adding " (2)", " (3)", ...
 // when the name is taken (CREATE_NEW never overwrites). Returns false when no
 // free name was found; throws std::runtime_error on I/O errors. `outputPath`

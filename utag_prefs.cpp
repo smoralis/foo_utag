@@ -32,6 +32,8 @@ namespace
     // Labels (they need ids so tab_of() can tell which page they are on).
     constexpr int kPrefThemeLabel = 2030;
     constexpr int kPrefFolderHint = 2031;
+    constexpr int kPrefFileNameLabel = 2050;
+    constexpr int kPrefFileName = 2051;
     constexpr int kPrefPlLabelRb = 2032;
     constexpr int kPrefPlLabelTi = 2033;
     constexpr int kPrefPlLabelIce = 2034;
@@ -222,23 +224,31 @@ namespace
                 L"(errors are always shown)");
 
             t.item(kButton, kGroup,
-                0, 71, 280, 37, 0xFFFF, L"Local files");
+                0, 71, 280, 74, 0xFFFF, L"Local files");
 
             t.item(kButton, kCheck,
                 8, 83, 264, 24, kPrefRelativeRefs,
                 L"Write local file references as paths relative to the .utag "
                 L"file when creating utag files (same drive only)");
 
+            t.item(kStatic, SS_LEFT,
+                8, 114, 264, 10, kPrefFileNameLabel,
+                L"File name of utag files made from local audio files:");
+
+            t.item(kEdit,
+                ES_AUTOHSCROLL | WS_BORDER | WS_TABSTOP,
+                8, 126, 264, 13, kPrefFileName, L"");
+
             t.item(kButton, kGroup,
-                0, 113, 280, 46, 0xFFFF, L"Colours and fonts");
+                0, 151, 280, 46, 0xFFFF, L"Colours and fonts");
 
             t.item(kStatic, SS_LEFT,
-                8, 125, 264, 10, kPrefThemeLabel,
+                8, 163, 264, 10, kPrefThemeLabel,
                 L"Lists follow the colours and font of:");
 
             t.item(kCombo,
                 CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP,
-                8, 138, 264, 60, kPrefTheme, L"");
+                8, 176, 264, 60, kPrefTheme, L"");
 
             m_hwnd = CreateDialogIndirectParamW(
                 core_api::get_my_instance(),
@@ -282,6 +292,7 @@ namespace
             g_cfg_logo_fileops = checked(kPrefLogoFileOps);
             g_cfg_icecast_preload = checked(kPrefIcecastPreload);
             g_cfg_relative_refs = checked(kPrefRelativeRefs);
+            g_cfg_local_filename.set_string(playlist_utf8(kPrefFileName).c_str());
             g_cfg_import_defined_playlists = checked(kPrefImportDefined);
             g_cfg_theme_source = theme_selection();
 
@@ -322,6 +333,7 @@ namespace
             set_checked(kPrefLogoFileOps, true);
             set_checked(kPrefIcecastPreload, false);
             set_checked(kPrefRelativeRefs, false);
+            SetDlgItemTextW(m_hwnd, kPrefFileName, L"");
             set_checked(kPrefImportDefined, false);
             SendDlgItemMessageW(m_hwnd, kPrefTheme, CB_SETCURSEL, 0, 0);
 
@@ -377,6 +389,7 @@ namespace
                 checked(kPrefLogoFileOps) != static_cast<bool>(g_cfg_logo_fileops) ||
                 checked(kPrefIcecastPreload) != static_cast<bool>(g_cfg_icecast_preload) ||
                 checked(kPrefRelativeRefs) != static_cast<bool>(g_cfg_relative_refs) ||
+                playlist_utf8(kPrefFileName) != std::string(g_cfg_local_filename.get_ptr()) ||
                 checked(kPrefImportDefined) != static_cast<bool>(g_cfg_import_defined_playlists) ||
                 theme_selection() != static_cast<int>(g_cfg_theme_source) ||
                 playlist_utf8(kPrefPlRadioBrowser) !=
@@ -410,6 +423,11 @@ namespace
             set_checked(kPrefLogoFileOps, g_cfg_logo_fileops);
             set_checked(kPrefIcecastPreload, g_cfg_icecast_preload);
             set_checked(kPrefRelativeRefs, g_cfg_relative_refs);
+            SetDlgItemTextW(m_hwnd, kPrefFileName,
+                utf8_to_wide(g_cfg_local_filename.get_ptr()).c_str());
+            // Shown while the box is empty: the file name is then the track's title.
+            SendDlgItemMessageW(m_hwnd, kPrefFileName, EM_SETCUEBANNER, TRUE,
+                reinterpret_cast<LPARAM>(L"e.g. %artist% - %title%  (empty: the title or file name)"));
             set_checked(kPrefImportDefined, g_cfg_import_defined_playlists);
 
             if (SendDlgItemMessageW(m_hwnd, kPrefTheme, CB_GETCOUNT, 0, 0) <= 0)
@@ -581,6 +599,8 @@ namespace
             case kPrefLogging:
             case kPrefPopups:
             case kPrefRelativeRefs:
+            case kPrefFileNameLabel:
+            case kPrefFileName:
             case kPrefThemeLabel:
             case kPrefTheme:
                 return 2; // Messages and files
@@ -1200,6 +1220,7 @@ namespace
                 case kPrefPlLive365:
                 case kPrefPlSearchAll:
                 case kPrefPlNewUtags:
+                case kPrefFileName:
                     if (HIWORD(wp) == EN_CHANGE)
                         self->m_callback->on_state_changed();
                     break;
