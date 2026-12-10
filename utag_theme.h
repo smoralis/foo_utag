@@ -536,6 +536,8 @@ namespace utag_theme_detail
         COLORREF selectionText = 0;
         HBRUSH background = nullptr;
         HBRUSH selection = nullptr;
+        HBRUSH band = nullptr; // every second row: a little lighter / darker than the background
+        HBRUSH grid = nullptr; // the line between columns
 
         listview_theme() = default;
         listview_theme(const listview_theme&) = delete;
@@ -547,6 +549,10 @@ namespace utag_theme_detail
                 DeleteObject(background);
             if (selection != nullptr)
                 DeleteObject(selection);
+            if (band != nullptr)
+                DeleteObject(band);
+            if (grid != nullptr)
+                DeleteObject(grid);
         }
     };
 
@@ -567,7 +573,8 @@ namespace utag_theme_detail
         const bool selected =
             (ListView_GetItemState(list, row, LVIS_SELECTED) & LVIS_SELECTED) != 0;
 
-        FillRect(dc, &rc, selected ? theme.selection : theme.background);
+        // Alternate rows are banded; the selection keeps its own color.
+        FillRect(dc, &rc, selected ? theme.selection : ((row & 1) ? theme.band : theme.background));
 
         wchar_t text[512] = {};
         ListView_GetItemText(list, row, column, text, _countof(text));
@@ -590,6 +597,10 @@ namespace utag_theme_detail
         DrawTextW(dc, text, -1, &textRect,
             (alignRight ? DT_RIGHT : DT_LEFT) |
             DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+
+        // A thin line at the right edge of every cell: the column lines.
+        const RECT line = { rc.right - 1, rc.top, rc.right, rc.bottom };
+        FillRect(dc, &line, theme.grid);
 
         if (old != nullptr)
             SelectObject(dc, old);
@@ -634,21 +645,51 @@ namespace utag_theme_detail
     }
 }
 
-// Makes a report-style list view draw its selection in the UI's selection colors.
-// Call after the list's colors were set; does nothing when the theme has none.
+// Makes a report-style list view draw in the UI's colors: its selection colors, every
+// second row a little lighter (or darker) than the others, and a thin line between the
+// columns. When the UI gave no colors (or no selection colors) the list's own colors and the
+// system's selection colors are used. Call after the list's colors were set.
 inline void utag_theme_listview_attach(HWND dlg, HWND list, const utag_theme& theme)
 {
     using namespace utag_theme_detail;
 
-    if (dlg == nullptr || list == nullptr || !theme.valid || !theme.hasSelection)
+    if (dlg == nullptr || list == nullptr)
         return;
+
+    const COLORREF text = theme.valid ? theme.text : ListView_GetTextColor(list);
+    const COLORREF background = theme.valid ? theme.background : ListView_GetBkColor(list);
+
+    COLORREF selectionText = text;
+    COLORREF selectionBackground = blend(background, text, 30);
+
+    if (theme.valid && theme.hasSelection)
+    {
+        selectionText = theme.selectionText;
+        selectionBackground = theme.selectionBackground;
+    }
+    else
+    {
+        try
+        {
+            const ui_config_manager::ptr config = ui_config_manager::get();
+            selectionText = config->getSysColor(COLOR_HIGHLIGHTTEXT);
+            selectionBackground = config->getSysColor(COLOR_HIGHLIGHT);
+        }
+        catch (...)
+        {
+            selectionText = GetSysColor(COLOR_HIGHLIGHTTEXT);
+            selectionBackground = GetSysColor(COLOR_HIGHLIGHT);
+        }
+    }
 
     auto* colors = new listview_theme;
     colors->list = list;
-    colors->text = theme.text;
-    colors->selectionText = theme.selectionText;
-    colors->background = CreateSolidBrush(theme.background);
-    colors->selection = CreateSolidBrush(theme.selectionBackground);
+    colors->text = text;
+    colors->selectionText = selectionText;
+    colors->background = CreateSolidBrush(background);
+    colors->selection = CreateSolidBrush(selectionBackground);
+    colors->band = CreateSolidBrush(blend(background, text, 4));
+    colors->grid = CreateSolidBrush(blend(background, text, 12));
 
     if (!SetWindowSubclass(dlg, listview_dialog_proc,
         reinterpret_cast<UINT_PTR>(list), reinterpret_cast<DWORD_PTR>(colors)))

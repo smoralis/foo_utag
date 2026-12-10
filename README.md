@@ -467,7 +467,7 @@ RCAST station pages are read for details before import. When several directories
 
 ### Other Search tabs
 
-The Radio Browser, TuneIn, Icecast, RCAST and Live365 tabs use the browsing and import behaviour described in their respective sections. Their tables support column sorting. Selected stations remain selected when sorting.
+The Radio Browser, TuneIn, Icecast, RCAST and Live365 tabs use the browsing and import behaviour described in their respective sections. Their tables support column sorting, and are drawn with the colours of your user interface: every second row is slightly shaded and thin lines separate the columns. Selected stations remain selected when sorting.
 
 ### Search panel
 
