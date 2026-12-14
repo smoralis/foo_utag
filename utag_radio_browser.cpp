@@ -1213,11 +1213,12 @@ namespace
         // window titles and the results log), e.g. "Icecast Directory".
         radio_import_task(std::string source, std::string description,
             std::vector<json> stations, std::wstring parentFolder, bool browseWindow,
-            bool searchAllPlaylist)
+            bool searchAllPlaylist, radio_import_done onDone = nullptr)
             : m_preset(true), m_source(std::move(source)),
             m_description(std::move(description)),
             m_presetStations(std::move(stations)), m_parent(std::move(parentFolder)),
-            m_browseWindow(browseWindow), m_searchAllPlaylist(searchAllPlaylist) {
+            m_browseWindow(browseWindow), m_searchAllPlaylist(searchAllPlaylist),
+            m_onDone(std::move(onDone)) {
         }
 
         void run(threaded_process_status& status, abort_callback& abort) override
@@ -1245,8 +1246,19 @@ namespace
             const std::string kTitle = "Import stations from " + m_source;
             const HWND owner = core_api::get_main_window();
 
+            // Tells the caller (if it asked) how it ended, as one line.
+            const auto notify = [this](std::string text)
+                {
+                    for (char& c : text)
+                        if (c == '\r' || c == '\n')
+                            c = ' ';
+                    if (m_onDone)
+                        m_onDone(text);
+                };
+
             if (aborted)
             {
+                notify("Cancelled.");
                 std::string text = "Import cancelled; no files created.";
                 if (m_created > 0)
                 {
@@ -1260,12 +1272,14 @@ namespace
             if (!m_error.empty())
             {
                 popup_message::g_show(m_error.c_str(), kTitle.c_str(), popup_message::icon_error);
+                notify(m_error);
                 return;
             }
 
             if (!m_info.empty())
             {
                 report_result(kTitle.c_str(), m_info, m_info);
+                notify(m_info);
                 return;
             }
 
@@ -1280,6 +1294,7 @@ namespace
                     m_source == "Icecast Directory" ? utag_service::icecast :
                     m_source == "RCAST Directory" ? utag_service::rcast :
                     m_source == "Live365" ? utag_service::live365 :
+                    m_source == "Web" ? utag_service::web :
                     utag_service::radio_browser,
                     m_createdPaths, owner)
                 : add_to_new_playlist(
@@ -1314,6 +1329,23 @@ namespace
 
             const std::string resultsText = results.str();
             report_result(kTitle.c_str(), resultsText, shortSummary.str());
+
+            if (m_created > 0)
+            {
+                std::string done = "Created " + std::to_string(m_created) +
+                    (m_created == 1 ? " utag" : " utags");
+                if (m_created == 1 && !m_createdPaths.empty())
+                    done += ": " + m_createdPaths.front();
+                if (m_skipped > 0 || m_failed > 0)
+                    done += " (skipped " + std::to_string(m_skipped) + ", failed " +
+                        std::to_string(m_failed) + ")";
+                notify(done);
+            }
+            else
+            {
+                notify("No utag was created (skipped " + std::to_string(m_skipped) +
+                    ", failed " + std::to_string(m_failed) + ").");
+            }
         }
 
     private:
@@ -1471,6 +1503,8 @@ namespace
                 return "TuneIn";
             if (m_source.rfind("Live365", 0) == 0)
                 return "Live365";
+            if (m_source.rfind("Web", 0) == 0)
+                return "Web";
             return "Radio Browser";
         }
         bool m_browseWindow = false; // true: service playlist; false: new playlist per import
@@ -1485,6 +1519,7 @@ namespace
         size_t m_stationCount = 0;
         std::vector<std::string> m_logEntries;
         std::vector<std::string> m_createdPaths; // for the playlist
+        radio_import_done m_onDone;              // told how the import ended (may be empty)
         size_t m_loggedCount = 0;
         unsigned m_created = 0;
         unsigned m_skipped = 0;
@@ -1536,11 +1571,12 @@ bool radio_pick_language(HWND owner, std::string& selected)
 
 void radio_start_import_stations(const std::string& source,
     const std::string& description, std::vector<json> stations,
-    const std::wstring& parentFolder, bool browseWindow, bool searchAllPlaylist)
+    const std::wstring& parentFolder, bool browseWindow, bool searchAllPlaylist,
+    radio_import_done onDone)
 {
     service_ptr_t<threaded_process_callback> task =
         new service_impl_t<radio_import_task>(source, description, std::move(stations),
-            parentFolder, browseWindow, searchAllPlaylist);
+            parentFolder, browseWindow, searchAllPlaylist, std::move(onDone));
 
     const std::string title = "Importing stations from " + source + "...";
     utag_run_modeless(

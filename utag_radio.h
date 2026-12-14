@@ -3,6 +3,7 @@
 // Radio Browser services shared between utag_radio_browser.cpp (search import)
 // and utag_radio_browse.cpp (browse window).
 
+#include <functional>
 #include "utag_ui.h"
 
 // Downloads a Radio Browser API path (e.g. "/json/tags"), trying the mirrors in
@@ -26,10 +27,12 @@ bool radio_pick_language(HWND owner, std::string& selected);
 // created (the "Import from..." commands).
 // `searchAllPlaylist` true (the Search all window): the files go to the "Search all"
 // playlist whichever service they come from; it overrides `browseWindow`.
+// `onDone` (optional) is called on the main thread when the import has ended, with a one-line
+// result ("Created 1 utag ...", the error, or "Cancelled.") (radio_import_done: utag_ui.h).
 void radio_start_import_stations(const std::string& source,
     const std::string& description, std::vector<json> stations,
     const std::wstring& parentFolder, bool browseWindow,
-    bool searchAllPlaylist = false);
+    bool searchAllPlaylist = false, radio_import_done onDone = nullptr);
 
 // Looks a stream URL up in Radio Browser (/json/stations/byurl) and returns a
 // .utag station object for it ("@" is `url`, other fields from the directory).

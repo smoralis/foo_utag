@@ -16,6 +16,7 @@
 //   Icecast        the Icecast directory, filtered locally
 //   RCAST          the RCAST directory, searched server-side
 //   Live365        the Live365 directory, by name or genre
+//   Web            a web browser (WebView2): right-click a station to create a utag
 //
 // Each tab is a child dialog (a "pane", created by a factory in the file that
 // implements it) and is created the first time its tab is opened, so nothing is
@@ -52,6 +53,7 @@ namespace
         pane_icecast,
         pane_rcast,
         pane_live365,
+        pane_web,
         pane_count
     };
 
@@ -69,6 +71,7 @@ namespace
         { L"Icecast", utag_create_icecast_pane },
         { L"RCAST", utag_create_rcast_pane },
         { L"Live365", utag_create_live365_pane },
+        { L"Web", utag_create_web_pane },
     };
 
     // How a control of a pane follows the pane's size.
@@ -127,6 +130,10 @@ namespace
         state.original[index].cx = client.right;
         state.original[index].cy = client.bottom;
         state.children[index].clear();
+
+        // A pane that lays out its own controls (the Web tab) is left alone.
+        if (GetPropW(pane, L"utag_own_layout") != nullptr)
+            return;
 
         const int topBand = client.bottom * 30 / 100;    // search row
         const int bottomBand = client.bottom * 80 / 100; // status line and buttons

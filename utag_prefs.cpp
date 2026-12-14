@@ -45,6 +45,8 @@ namespace
     constexpr int kPrefPlLabelNew = 2037;
     constexpr int kPrefPlLive365 = 2041;
     constexpr int kPrefPlLabelLive = 2042;
+    constexpr int kPrefPlWeb = 2052;
+    constexpr int kPrefPlLabelWeb = 2053;
 
     // {85C77DE3-3774-474F-A8EA-87564A3BBDE9}
     static const GUID g_guid_prefs_page =
@@ -153,7 +155,7 @@ namespace
 
             // Playlists (the edit boxes are 20 dialog units apart)
             t.item(kButton, kGroup,
-                0, 71, 280, 150, 0xFFFF,
+                0, 71, 280, 170, 0xFFFF,
                 L"Playlists");
 
             t.item(kStatic, SS_LEFT,
@@ -192,21 +194,28 @@ namespace
                 74, 165, 198, 12, kPrefPlLive365, L"");
 
             t.item(kStatic, SS_LEFT,
-                8, 187, 62, 12, kPrefPlLabelAll, L"All tab:");
+                8, 187, 62, 12, kPrefPlLabelWeb, L"Web:");
 
             t.item(kEdit,
                 ES_AUTOHSCROLL | WS_BORDER | WS_TABSTOP,
-                74, 185, 198, 12, kPrefPlSearchAll, L"");
+                74, 185, 198, 12, kPrefPlWeb, L"");
 
             t.item(kStatic, SS_LEFT,
-                8, 207, 62, 12, kPrefPlLabelNew, L"New utags:");
+                8, 207, 62, 12, kPrefPlLabelAll, L"All tab:");
 
             t.item(kEdit,
                 ES_AUTOHSCROLL | WS_BORDER | WS_TABSTOP,
-                74, 205, 198, 12, kPrefPlNewUtags, L"");
+                74, 205, 198, 12, kPrefPlSearchAll, L"");
+
+            t.item(kStatic, SS_LEFT,
+                8, 227, 62, 12, kPrefPlLabelNew, L"New utags:");
+
+            t.item(kEdit,
+                ES_AUTOHSCROLL | WS_BORDER | WS_TABSTOP,
+                74, 225, 198, 12, kPrefPlNewUtags, L"");
 
             t.item(kButton, kCheck,
-                8, 224, 264, 10, kPrefImportDefined,
+                8, 244, 264, 10, kPrefImportDefined,
                 L"Import commands add to the playlists above, not to new playlists");
 
             // ---- Tab 3: Messages and files
@@ -311,6 +320,9 @@ namespace
             g_cfg_playlist_live365.set_string(
                 playlist_utf8(kPrefPlLive365).c_str());
 
+            g_cfg_playlist_web.set_string(
+                playlist_utf8(kPrefPlWeb).c_str());
+
             g_cfg_playlist_search_all.set_string(
                 playlist_utf8(kPrefPlSearchAll).c_str());
 
@@ -342,6 +354,7 @@ namespace
             SetDlgItemTextW(m_hwnd, kPrefPlIcecast, L"Icecast");
             SetDlgItemTextW(m_hwnd, kPrefPlRcast, L"RCAST");
             SetDlgItemTextW(m_hwnd, kPrefPlLive365, L"Live365");
+            SetDlgItemTextW(m_hwnd, kPrefPlWeb, L"Web");
             SetDlgItemTextW(m_hwnd, kPrefPlSearchAll, L"Search all");
             SetDlgItemTextW(m_hwnd, kPrefPlNewUtags, L"New utags");
             SetDlgItemTextW(m_hwnd, kPrefFolder, L"");
@@ -402,6 +415,8 @@ namespace
                 std::string(g_cfg_playlist_rcast.get_ptr()) ||
                 playlist_utf8(kPrefPlLive365) !=
                 std::string(g_cfg_playlist_live365.get_ptr()) ||
+                playlist_utf8(kPrefPlWeb) !=
+                std::string(g_cfg_playlist_web.get_ptr()) ||
                 playlist_utf8(kPrefPlSearchAll) !=
                 std::string(g_cfg_playlist_search_all.get_ptr()) ||
                 playlist_utf8(kPrefPlNewUtags) !=
@@ -468,6 +483,10 @@ namespace
                     utf8_to_wide(g_cfg_playlist_live365.get_ptr()).c_str());
 
                 SetDlgItemTextW(
+                    m_hwnd, kPrefPlWeb,
+                    utf8_to_wide(g_cfg_playlist_web.get_ptr()).c_str());
+
+                SetDlgItemTextW(
                     m_hwnd, kPrefPlSearchAll,
                     utf8_to_wide(g_cfg_playlist_search_all.get_ptr()).c_str());
 
@@ -503,6 +522,11 @@ namespace
                 m_hwnd, kPrefPlLive365,
                 EM_SETCUEBANNER, FALSE,
                 reinterpret_cast<LPARAM>(L"Live365"));
+
+            SendDlgItemMessageW(
+                m_hwnd, kPrefPlWeb,
+                EM_SETCUEBANNER, FALSE,
+                reinterpret_cast<LPARAM>(L"Web"));
 
             SendDlgItemMessageW(
                 m_hwnd, kPrefPlSearchAll,
@@ -589,6 +613,8 @@ namespace
             case kPrefPlLabelRc:
             case kPrefPlLive365:
             case kPrefPlLabelLive:
+            case kPrefPlWeb:
+            case kPrefPlLabelWeb:
             case kPrefPlSearchAll:
             case kPrefPlLabelAll:
             case kPrefImportDefined:
@@ -1218,6 +1244,7 @@ namespace
                 case kPrefPlIcecast:
                 case kPrefPlRcast:
                 case kPrefPlLive365:
+                case kPrefPlWeb:
                 case kPrefPlSearchAll:
                 case kPrefPlNewUtags:
                 case kPrefFileName:

@@ -382,11 +382,28 @@ The list shows each station's name, genres, format (MP3 or AAC), bitrate and des
 
 Each file gets the station's stream URL, genres, description, logo, format, bitrate and a link to its page on live365.com, plus the station's Live365 mount id. See [Tags provided by each directory](#tags-provided-by-each-directory).
 
+### Web
+
+The **Web** tab of **File → Utag Input → Search Directories...** is a small web browser for directories. It shows the page you visited last the next time it opens.
+
+It needs the Microsoft Edge **WebView2 Runtime**, which is included with recent versions of Windows 10 and Windows 11. If it is missing, the tab says so; install the runtime from Microsoft.
+
+Use the address bar (**Enter** or **Go**) and the **◀**, **▶** and **Reload** buttons as in any browser. Links that would open a new window open in the same tab. Cookies and the browser cache are kept in the `foo_utag\webview2` folder of your foobar2000 profile.
+
+There are two ways to create a `.utag` file from a station on a page. Both are on the page's right-click menu, and the second is also the button at the bottom of the tab:
+
+- **Create utag from this link:** right-click a link, or an audio or video element. Its address is used for the station; the link's text names it. If the address is a playlist (`.pls`, `.m3u` or `.asx`), the playlist is read and its first stream is used.
+- **Create utag from the stream that is playing:** start a station in the page, then right-click it (or press **Create utag from playing stream**). The tab watches what the browser loads and remembers the last audio stream the page opened, together with what the server says about it: the station name, genre, bitrate and website from its ICY headers, and the format from its content type. The status line at the bottom shows what was found. Streams made of small pieces (HLS, DASH) are not picked up.
+
+The file is created in the default utag folder and added to the playlist set for the **Web** tab in Preferences. It gets the station name, stream address, format and bitrate when known, genre, the page address as `homepage`, and `utag source` = `Web`.
+
+Some sites do not allow their lists to be copied automatically. The Web tab only creates a file for the station you choose; check a site's terms before using what it offers.
+
 ## The Search window and panel
 
 ### Search window
 
-Choose **File → Utag Input → Search Directories...** to open one window with six tabs:
+Choose **File → Utag Input → Search Directories...** to open one window with seven tabs:
 
 | Tab | Purpose |
 |---|---|
@@ -396,6 +413,7 @@ Choose **File → Utag Input → Search Directories...** to open one window with
 | **Icecast** | Browse the Icecast directory. |
 | **RCAST** | Search and browse RCAST. |
 | **Live365** | Search Live365 by name or genre. |
+| **Web** | A web browser for other directories: right-click a station to create a utag. |
 
 Each tab displays a station list with columns appropriate to its directory. The Radio Browser tab shows name, codec, bitrate, clicks, votes, country and tags, and number columns (bitrate, clicks, votes and TuneIn's reliability) are right-aligned. Double-click a row to open it or import it. A tab is built, and its directory loaded, the first time you open it.
 
@@ -476,7 +494,7 @@ The Search interface can also be added to your foobar2000 layout.
 - **Default UI:** enable **Layout → Enable layout editing mode**, then add **Utag Search Directories** from the **Utility** category.
 - **Columns UI:** add **Utag Search Directories** from the **Panels** category in **Preferences → Display → Columns UI → Layout**. This panel is only built when the Columns UI SDK header `columns_ui-sdk/ui_extension.h` is found at build time (see [Building from source](#building-from-source)).
 
-The panel has the same six tabs, lists and import behaviour as the Search window. Its size is controlled by the layout. The selected tab is saved.
+The panel has the same seven tabs, lists and import behaviour as the Search window. Its size is controlled by the layout. The selected tab is saved.
 
 Differences from the window:
 
@@ -670,6 +688,7 @@ You can configure the playlists used by each directory tab and by the creation c
 | Icecast tab | `Icecast` |
 | RCAST tab | `RCAST` |
 | Live365 tab | `Live365` |
+| Web tab | `Web` |
 | All tab | `Search all` |
 | New files from playlist creation or Add by URL | `New utags` |
 
@@ -750,6 +769,8 @@ The source includes or uses:
 
 The station-name lookup and Radio Browser and TuneIn features use the SDK `http_client` service. The SDK version must provide it.
 
+The **Web tab** uses Microsoft Edge WebView2. The project lists the NuGet package `Microsoft.Web.WebView2` in `packages.config`; restore NuGet packages before building (in Visual Studio: right-click the solution, **Restore NuGet Packages**). The package version is set in `packages.config` and in the `foo_utag.vcxproj` import, so change both to use another version. The WebView2 loader is linked into the component (`WebView2LoaderPreference` = `Static`), so no extra DLL is shipped. If the linker reports a C runtime mismatch with the static loader, build the component with the static runtime (`/MT`) or set `WebView2LoaderPreference` to `Dynamic` and ship `WebView2Loader.dll` next to `foo_utag.dll`.
+
 ### Source files
 
 | File | Purpose |
@@ -765,6 +786,7 @@ The station-name lookup and Radio Browser and TuneIn features use the SDK `http_
 | `utag_radio_browser.cpp`, `utag_radio_browse.cpp` | Radio Browser import, browsing and URL lookup |
 | `utag_icecast_browse.cpp` | Icecast import and browsing |
 | `utag_rcast_browse.cpp` | RCAST browsing, pagination, filtering and stream import |
+| `utag_web.cpp` | The Web tab: an Edge WebView2 browser and its right-click commands for creating utag files |
 | `utag_live365.cpp` | Live365 API requests, the Live365 tab and the All tab's Live365 search |
 | `utag_import_window.cpp` | The tabbed Import window (the tabs themselves are in the Radio Browser, TuneIn and Icecast files) |
 | `utag_attribution.cpp` | The "Data from ..." attribution link at the bottom of each Search tab |

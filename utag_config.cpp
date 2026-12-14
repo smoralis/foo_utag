@@ -194,6 +194,27 @@ static const GUID g_guid_cfg_local_filename =
 { 0x42c3c913, 0xe8ba, 0x4848, { 0x86, 0x53, 0x26, 0x66, 0x27, 0x27, 0x6d, 0x3c } };
 cfg_string g_cfg_local_filename(g_guid_cfg_local_filename, "");
 
+// Playlist of the Web tab, and the page it showed last.
+// {0EC8AF77-69B1-4338-A4AF-7F98D7B6DC03}
+static const GUID g_guid_cfg_playlist_web =
+{ 0x0ec8af77, 0x69b1, 0x4338, { 0xa4, 0xaf, 0x7f, 0x98, 0xd7, 0xb6, 0xdc, 0x03 } };
+cfg_string g_cfg_playlist_web(g_guid_cfg_playlist_web, "Web");
+// {B64D23C0-E46F-46F0-AF50-32FF145A6BA9}
+static const GUID g_guid_cfg_web_url =
+{ 0xb64d23c0, 0xe46f, 0x46f0, { 0xaf, 0x50, 0x32, 0xff, 0x14, 0x5a, 0x6b, 0xa9 } };
+cfg_string g_cfg_web_url(g_guid_cfg_web_url, "https://www.internet-radio.com/");
+// The directories saved in the Web tab (a JSON list of { name, url }); empty: the starter list.
+// {4DE69FCE-681A-49F1-8231-03AC5EAB5989}
+static const GUID g_guid_cfg_web_bookmarks =
+{ 0x4de69fce, 0x681a, 0x49f1, { 0x82, 0x31, 0x03, 0xac, 0x5e, 0xab, 0x59, 0x89 } };
+cfg_string g_cfg_web_bookmarks(g_guid_cfg_web_bookmarks, "");
+
+// The Web tab's Mute checkbox.
+// {B624673D-58F2-42B2-BFCC-DE8BA79E82A8}
+static const GUID g_guid_cfg_web_muted =
+{ 0xb624673d, 0x58f2, 0x42b2, { 0xbf, 0xcc, 0xde, 0x8b, 0xa7, 0x9e, 0x82, 0xa8 } };
+cfg_bool g_cfg_web_muted(g_guid_cfg_web_muted, false);
+
 // The Search panel (Default UI element / Columns UI panel) keeps its own copy of the
 // settings the Search window keeps, so the two do not overwrite each other: the
 // column widths of each tab and the ticked directories of the All tab. Empty (or

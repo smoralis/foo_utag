@@ -4,6 +4,13 @@
 
 #include "utag_common.h"
 
+#include <functional>
+#include <string>
+
+// Told how a background import ended (on the main thread), as one line: "Created 1 utag: ...",
+// the error, or "Cancelled." See radio_start_import_stations (utag_radio.h).
+using radio_import_done = std::function<void(const std::string& message)>;
+
 // ---- utag_ui_util.cpp
 bool pick_folder(HWND owner, const std::wstring& startDir, std::wstring& result);
 
@@ -54,7 +61,7 @@ std::string add_to_new_folder_playlist(const std::wstring& folder,
 // preferences; defaults RadioBrowser, Tunein, Icecast and RCAST). Appends `createdPaths` (the new .utag files) to the
 // service's playlist, creating it when missing, and makes it active. Returns a
 // one-line note for the results log. Main thread only.
-enum class utag_service { radio_browser, tunein, icecast, rcast, live365, search_all };
+enum class utag_service { radio_browser, tunein, icecast, rcast, live365, web, search_all };
 const char* utag_default_playlist_name(utag_service service);
 std::string add_to_service_playlist(utag_service service,
     const std::vector<std::string>& createdPaths, HWND owner);
@@ -107,6 +114,7 @@ HWND utag_create_tunein_pane(HWND parent);        // utag_tunein_browser.cpp
 HWND utag_create_icecast_pane(HWND parent);       // utag_icecast_browse.cpp
 HWND utag_create_rcast_pane(HWND parent);         // utag_rcast_browse.cpp
 HWND utag_create_live365_pane(HWND parent);       // utag_live365.cpp
+HWND utag_create_web_pane(HWND parent);           // utag_web.cpp (WebView2 browser)
 
 // One Live365 station found by name (utag_live365.cpp).
 struct live365_hit

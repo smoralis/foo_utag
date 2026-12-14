@@ -106,6 +106,10 @@ namespace
         state.original[index].cy = client.bottom;
         state.children[index].clear();
 
+        // A pane that lays out its own controls (the Web tab) is left alone.
+        if (GetPropW(pane, L"utag_own_layout") != nullptr)
+            return;
+
         const int topBand = client.bottom * 30 / 100;    // search row
         const int bottomBand = client.bottom * 80 / 100; // status line and buttons
         const int rightEdge = client.right - 20;         // spans to the right margin

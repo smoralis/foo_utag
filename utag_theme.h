@@ -688,8 +688,8 @@ inline void utag_theme_listview_attach(HWND dlg, HWND list, const utag_theme& th
     colors->selectionText = selectionText;
     colors->background = CreateSolidBrush(background);
     colors->selection = CreateSolidBrush(selectionBackground);
-    colors->band = CreateSolidBrush(blend(background, text, 4));
-    colors->grid = CreateSolidBrush(blend(background, text, 12));
+    colors->band = CreateSolidBrush(blend(background, text, 6));
+    colors->grid = CreateSolidBrush(blend(background, text, 18));
 
     if (!SetWindowSubclass(dlg, listview_dialog_proc,
         reinterpret_cast<UINT_PTR>(list), reinterpret_cast<DWORD_PTR>(colors)))
