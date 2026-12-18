@@ -311,3 +311,11 @@ static const GUID g_guid_cfg_icecast_preload =
 { 0xb91d4e62, 0x0a57, 0x4c3f, { 0x8d, 0x26, 0xe7, 0xf5, 0xa1, 0xc3, 0x0b, 0x84 } };
 
 cfg_bool g_cfg_icecast_preload(g_guid_cfg_icecast_preload, false);
+
+// Add every stream .utag that foo_utag creates to FooTuner's Station Directory
+// (its stations_catalog.json). Off by default.
+// {4F1B8C73-92D0-4A6E-B5E7-0C38D1A94F26}
+static const GUID g_guid_cfg_footuner_sync =
+{ 0x4f1b8c73, 0x92d0, 0x4a6e, { 0xb5, 0xe7, 0x0c, 0x38, 0xd1, 0xa9, 0x4f, 0x26 } };
+
+cfg_bool g_cfg_footuner_sync(g_guid_cfg_footuner_sync, false);

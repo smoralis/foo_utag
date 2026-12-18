@@ -25,6 +25,7 @@ namespace
     constexpr int kPrefPlIcecast = 2011;
     constexpr int kPrefLogoFileOps = 2012;
     constexpr int kPrefIcecastPreload = 2040; // (2018 is kPrefImportDefined)
+    constexpr int kPrefFooTuner = 2060;
     constexpr int kPrefRelativeRefs = 2013;
     constexpr int kPrefTabs = 2014;
     constexpr int kPrefPlRcast = 2015;
@@ -79,7 +80,7 @@ namespace
             dialog_template t;
             t.begin(
                 WS_CHILD | DS_CONTROL | WS_VSCROLL,
-                0, 0, 280, 242,
+                0, 0, 280, 288,
                 L"", L"Segoe UI", 8);
 
             // The tab strip (runtime-created, see create_tabs) occupies the top
@@ -134,6 +135,15 @@ namespace
                 8, 208, 264, 24, kPrefIcecastPreload,
                 L"Download the Icecast directory in the background when "
                 L"foobar2000 starts, so Search finds Icecast stations at once");
+
+            // FooTuner
+            t.item(kButton, kGroup,
+                0, 238, 280, 38, 0xFFFF, L"FooTuner");
+
+            t.item(kButton, kCheck,
+                8, 250, 264, 24, kPrefFooTuner,
+                L"When a .utag file is created for a stream, add the station to "
+                L"the FooTuner Station Directory");
 
             // ---- Tab 2: Playlists
             // (the group boxes are matched by their titles in tab_of())
@@ -300,6 +310,7 @@ namespace
             g_cfg_ctx_rb_lookup = checked(kPrefCtxLookup);
             g_cfg_logo_fileops = checked(kPrefLogoFileOps);
             g_cfg_icecast_preload = checked(kPrefIcecastPreload);
+            g_cfg_footuner_sync = checked(kPrefFooTuner);
             g_cfg_relative_refs = checked(kPrefRelativeRefs);
             g_cfg_local_filename.set_string(playlist_utf8(kPrefFileName).c_str());
             g_cfg_import_defined_playlists = checked(kPrefImportDefined);
@@ -344,6 +355,7 @@ namespace
             set_checked(kPrefCtxLookup, true);
             set_checked(kPrefLogoFileOps, true);
             set_checked(kPrefIcecastPreload, false);
+            set_checked(kPrefFooTuner, false);
             set_checked(kPrefRelativeRefs, false);
             SetDlgItemTextW(m_hwnd, kPrefFileName, L"");
             set_checked(kPrefImportDefined, false);
@@ -401,6 +413,7 @@ namespace
                 checked(kPrefCtxLookup) != static_cast<bool>(g_cfg_ctx_rb_lookup) ||
                 checked(kPrefLogoFileOps) != static_cast<bool>(g_cfg_logo_fileops) ||
                 checked(kPrefIcecastPreload) != static_cast<bool>(g_cfg_icecast_preload) ||
+                checked(kPrefFooTuner) != static_cast<bool>(g_cfg_footuner_sync) ||
                 checked(kPrefRelativeRefs) != static_cast<bool>(g_cfg_relative_refs) ||
                 playlist_utf8(kPrefFileName) != std::string(g_cfg_local_filename.get_ptr()) ||
                 checked(kPrefImportDefined) != static_cast<bool>(g_cfg_import_defined_playlists) ||
@@ -437,6 +450,7 @@ namespace
             set_checked(kPrefCtxLookup, g_cfg_ctx_rb_lookup);
             set_checked(kPrefLogoFileOps, g_cfg_logo_fileops);
             set_checked(kPrefIcecastPreload, g_cfg_icecast_preload);
+            set_checked(kPrefFooTuner, g_cfg_footuner_sync);
             set_checked(kPrefRelativeRefs, g_cfg_relative_refs);
             SetDlgItemTextW(m_hwnd, kPrefFileName,
                 utf8_to_wide(g_cfg_local_filename.get_ptr()).c_str());
@@ -1228,6 +1242,7 @@ namespace
                 case kPrefCtxLookup:
                 case kPrefLogoFileOps:
                 case kPrefIcecastPreload:
+                case kPrefFooTuner:
                 case kPrefRelativeRefs:
                     if (HIWORD(wp) == BN_CLICKED)
                         self->m_callback->on_state_changed();

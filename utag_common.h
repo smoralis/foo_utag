@@ -44,6 +44,7 @@ extern cfg_bool g_cfg_handoff;
 extern cfg_bool g_cfg_favicon;
 extern cfg_bool g_cfg_logo_fileops;
 extern cfg_bool g_cfg_icecast_preload;
+extern cfg_bool g_cfg_footuner_sync;
 extern cfg_bool g_cfg_relative_refs;
 extern cfg_int g_cfg_theme_source;
 extern cfg_int g_cfg_search_width;

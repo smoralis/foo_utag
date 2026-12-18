@@ -34,6 +34,10 @@ std::wstring foobar_install_dir();
 std::wstring resolve_folder_setting(const std::wstring& text);
 bool write_unique_utag(const std::wstring& folder, const std::wstring& safeName,
     const std::string& contents, std::string& outputPath);
+
+// Enters a stream .utag in FooTuner's Station Directory when the preference is on
+// (utag_footuner.cpp). Called for every .utag file that is written; never throws.
+void footuner_register_utag(const std::wstring& utagPath, const std::string& contents);
 std::wstring read_dialog_text(HWND dlg, int id);
 std::wstring trim_wide(const std::wstring& text);
 

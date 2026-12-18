@@ -658,6 +658,14 @@ Open **Preferences → Tools → Utag Input**. The options are grouped into thre
 **Icecast Directory**
 - **Download the Icecast directory in the background when foobar2000 starts:** disabled by default. When enabled, foobar2000 starts a quiet download about three seconds after startup. This lets the Icecast and All tabs, and the Icecast importer, use the directory without waiting for the first search. If the background download fails, the first search downloads it normally. A download started manually before the background download finishes takes precedence.
 
+**FooTuner**
+- **When a .utag file is created for a stream, add the station to the FooTuner Station Directory:** disabled by default. When enabled, every `.utag` file foo_utag creates for a stream (from the Search window, the import commands, **Add internet radio url** or **Create utag files...**) is also entered in the Station Directory of FooTuner Pro, which keeps its stations in `<user-data>\stations\stations_catalog.json` (`<foobar2000 folder>\user-data` for a portable install, otherwise `<profile folder>\user-data`).
+  - The entry has the station's name, stream address, genre, codec and bitrate. FooTuner's **m3u8** field is set to the `.utag` file itself, so FooTuner plays the station through foo_utag (with its tags and logo), and its "now playing" highlight finds the station.
+  - A station that is already in the directory (same stream address, ignoring `http`/`https`, a trailing slash and a default port) keeps its name; it gets the `.utag` file as its m3u8, and an empty genre, format, bitrate or logo is filled in.
+  - Local audio files are not stations and are not added.
+  - Only an existing catalog is changed. If FooTuner has not been started yet there is none, and nothing is written (FooTuner would otherwise skip its starter stations).
+  - Stations created in one go (an import) are written together, about a second and a half after the last one. FooTuner shows them the next time it reloads its catalog, which it does when it adds a station itself and otherwise within about a minute.
+
 ### Playlists
 
 **Default folder**

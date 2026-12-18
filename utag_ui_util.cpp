@@ -352,6 +352,7 @@ bool write_unique_utag(
             throw std::runtime_error(message.str());
         }
 
+        footuner_register_utag(fullPath, contents); // FooTuner's Station Directory, if wanted
         return true;
     }
 
