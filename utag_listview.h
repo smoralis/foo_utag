@@ -225,9 +225,166 @@ namespace utag_lv_detail
     }
 }
 
+// ---- showing and hiding columns -------------------------------------------------------
+
+// A hidden column keeps its place and index (so sorting and the row data stay as they
+// are); it just has width 0. Right-clicking the header opens a menu with a check mark
+// for each column. The saved widths hold 0 for a hidden column.
+
+namespace utag_lv_detail
+{
+    struct column_menu_data
+    {
+        HWND list = nullptr;
+        std::vector<int> restore; // width (pixels) a hidden column comes back with
+    };
+
+    inline void toggle_column(column_menu_data& data, int index)
+    {
+        const HWND list = data.list;
+        const int count = Header_GetItemCount(ListView_GetHeader(list));
+
+        if (index < 0 || index >= count)
+            return;
+
+        if (static_cast<int>(data.restore.size()) < count)
+            data.restore.resize(static_cast<size_t>(count), 80);
+
+        const int width = ListView_GetColumnWidth(list, index);
+
+        if (width > 0)
+        {
+            if (width >= 10)
+                data.restore[static_cast<size_t>(index)] = width;
+
+            ListView_SetColumnWidth(list, index, 0);
+        }
+        else
+        {
+            const int back = data.restore[static_cast<size_t>(index)];
+            ListView_SetColumnWidth(list, index, back >= 10 ? back : 80);
+        }
+    }
+
+    inline void show_column_menu(column_menu_data& data, POINT screen)
+    {
+        const HWND list = data.list;
+        const HWND header = list != nullptr ? ListView_GetHeader(list) : nullptr;
+        const int count = header != nullptr ? Header_GetItemCount(header) : 0;
+
+        if (count <= 0)
+            return;
+
+        int visible = 0;
+
+        for (int i = 0; i < count; ++i)
+        {
+            if (ListView_GetColumnWidth(list, i) > 0)
+                ++visible;
+        }
+
+        const HMENU menu = CreatePopupMenu();
+
+        if (menu == nullptr)
+            return;
+
+        for (int i = 0; i < count; ++i)
+        {
+            wchar_t title[128] = {};
+
+            LVCOLUMNW column = {};
+            column.mask = LVCF_TEXT;
+            column.pszText = title;
+            column.cchTextMax = _countof(title);
+            ListView_GetColumn(list, i, &column);
+
+            const bool shown = ListView_GetColumnWidth(list, i) > 0;
+
+            // The last visible column cannot be hidden: the table would be empty.
+            UINT flags = MF_STRING;
+
+            if (shown)
+                flags |= MF_CHECKED;
+
+            if (shown && visible <= 1)
+                flags |= MF_GRAYED;
+
+            AppendMenuW(menu, flags, static_cast<UINT_PTR>(i + 1), title);
+        }
+
+        const UINT command = static_cast<UINT>(TrackPopupMenu(menu,
+            TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_LEFTALIGN | TPM_TOPALIGN,
+            screen.x, screen.y, 0, list, nullptr));
+
+        DestroyMenu(menu);
+
+        if (command != 0)
+            toggle_column(data, static_cast<int>(command) - 1);
+    }
+
+    // On the header: a right-click opens the column menu.
+    inline LRESULT CALLBACK column_menu_subclass(
+        HWND hwnd, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR id, DWORD_PTR refData)
+    {
+        auto* data = reinterpret_cast<column_menu_data*>(refData);
+
+        if (msg == WM_CONTEXTMENU && data != nullptr)
+        {
+            POINT screen = { static_cast<short>(LOWORD(lp)), static_cast<short>(HIWORD(lp)) };
+
+            if (lp == -1) // from the keyboard
+                GetCursorPos(&screen);
+
+            show_column_menu(*data, screen);
+            return 0;
+        }
+
+        if (msg == WM_NCDESTROY)
+        {
+            RemoveWindowSubclass(hwnd, column_menu_subclass, id);
+            delete data;
+        }
+
+        return DefSubclassProc(hwnd, msg, wp, lp);
+    }
+}
+
+// Adds the right-click show/hide menu to the header of the table. `defaultWidths` are the
+// widths (pixels) a column comes back with when shown again after it was hidden when the
+// table was opened; without them, the widths the columns have now (or 80) are used.
+inline void utag_listview_enable_column_menu(HWND list, const std::vector<int>& defaultWidths = {})
+{
+    const HWND header = list != nullptr ? ListView_GetHeader(list) : nullptr;
+
+    if (header == nullptr)
+        return;
+
+    auto* data = new utag_lv_detail::column_menu_data();
+    data->list = list;
+
+    const int count = Header_GetItemCount(header);
+
+    for (int i = 0; i < count; ++i)
+    {
+        int width = static_cast<size_t>(i) < defaultWidths.size() ? defaultWidths[static_cast<size_t>(i)] : 0;
+
+        if (width < 10)
+            width = ListView_GetColumnWidth(list, i);
+
+        data->restore.push_back(width >= 10 ? width : 80);
+    }
+
+    if (!SetWindowSubclass(header, utag_lv_detail::column_menu_subclass, 3,
+        reinterpret_cast<DWORD_PTR>(data)))
+    {
+        delete data;
+    }
+}
+
 // ---- saved column widths ------------------------------------------------------------
 
-// "w0,w1,..." (pixels) -> the table's columns, when the text holds one width for each.
+// "w0,w1,..." (pixels; 0 = hidden column) -> the table's columns, when the text holds one
+// width for each.
 inline void utag_listview_apply_widths(HWND list, const char* text)
 {
     if (list == nullptr || text == nullptr || *text == 0)
@@ -244,7 +401,7 @@ inline void utag_listview_apply_widths(HWND list, const char* text)
         char* end = nullptr;
         const long value = strtol(p, &end, 10);
 
-        if (end == p || value < 10 || value > 3000)
+        if (end == p || value < 0 || (value > 0 && value < 10) || value > 3000)
             return;
 
         widths.push_back(static_cast<int>(value));
@@ -255,6 +412,10 @@ inline void utag_listview_apply_widths(HWND list, const char* text)
     }
 
     if (static_cast<int>(widths.size()) != count)
+        return;
+
+    // Never open a table with every column hidden.
+    if (std::all_of(widths.begin(), widths.end(), [](int w) { return w == 0; }))
         return;
 
     for (int i = 0; i < count; ++i)
@@ -274,12 +435,14 @@ inline std::string utag_listview_widths_text(HWND list)
     {
         int width = ListView_GetColumnWidth(list, i);
 
-        // A column the user dragged shut is saved as a thin sliver they can drag open
-        // again, so the other columns' widths are still remembered.
+        // A hidden column (width 0) is saved as 0. One dragged to a thin sliver is saved
+        // as 10, which they can drag open again.
         if (width >= 10)
             usable = true;
-        else
+        else if (width > 0)
             width = 10;
+        else
+            width = 0;
 
         if (i > 0)
             text += ',';
@@ -485,7 +648,23 @@ inline HWND utag_listview_create(HWND dlg, int id, int x, int y, int cx, int cy,
         ListView_InsertColumn(list, i, &column);
     }
 
-    // Column widths saved when the tab was last closed (ignored if they do not fit).
+    // Right-click on the header: show or hide columns. Hidden columns come back with the
+    // widths they were created with.
+    {
+        std::vector<int> defaults;
+
+        for (int i = 0; i < count; ++i)
+        {
+            RECT columnBounds = { 0, 0, columns[i].width, 0 };
+            MapDialogRect(dlg, &columnBounds);
+            defaults.push_back(columnBounds.right);
+        }
+
+        utag_listview_enable_column_menu(list, defaults);
+    }
+
+    // Column widths (and hidden columns) saved when the tab was last closed (ignored if
+    // they do not fit).
     utag_listview_apply_widths(list, savedWidths);
 
     // Colors, selection colors and list font of the user interface (DUI / CUI); the
@@ -496,6 +675,9 @@ inline HWND utag_listview_create(HWND dlg, int id, int x, int y, int cx, int cy,
     utag_lv_detail::apply_list_theme(list,
         theme.valid ? utag_theme_is_dark(theme) : utag_lv_detail::dialog_is_dark(dlg), theme);
     utag_theme_listview_attach(dlg, list, theme);
+
+    // Make the pane's boxes and buttons fit the font in use (large fonts, high DPI).
+    utag_theme_fit_pane_to_font(dlg, id);
 
     return list;
 }

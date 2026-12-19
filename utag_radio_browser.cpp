@@ -1130,7 +1130,7 @@ namespace
         if (!source.empty())
         {
             entry["utag source"] = source;
-            entry["album"] = "Stream";
+            entry["album"] = utag_default_album(label);
         }
 
         // Comma separated tags become (multi-value) genre.

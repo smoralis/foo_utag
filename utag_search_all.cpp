@@ -10,6 +10,11 @@
 #include <vector>
 #include <uxtheme.h>
 #include "utag_theme.h"
+#include "utag_listview.h"
+
+#ifndef CB_SETCUEBANNER
+#define CB_SETCUEBANNER (CBM_FIRST + 3)
+#endif
 
 #pragma comment(lib, "Comctl32.lib")
 #pragma comment(lib, "UxTheme.lib")
@@ -41,12 +46,11 @@ namespace
     constexpr int kIdAllBitrateMin = 1612;
     constexpr int kIdAllBitrateMax = 1613;
     constexpr int kIdAllMaxResults = 1614;
-    constexpr int kIdAllLabelCountry = 1616;
-    constexpr int kIdAllLabelGenre = 1617;
-    constexpr int kIdAllLabelBitrate = 1618;
     constexpr int kIdAllLabelTo = 1619;
     constexpr int kIdAllLabelKbps = 1620;
-    constexpr int kIdAllLabelMax = 1621;
+    constexpr int kIdAllShowFilters = 1623;
+    constexpr UINT kMsgAllRelayout = WM_APP + 41; // re-lays out the rows after the host resized the pane
+    constexpr int kServicesFiltersHidden = 256;    // bit in the saved directory mask (0 = filters shown)
 
     // Keep the combined result table bounded for responsive rendering.
     constexpr size_t kAllListMax = 32767;
@@ -109,6 +113,8 @@ namespace
         // Result table order; changed by clicking a column header.
         int sortColumn = -1;       // -1 = the order the search produced
         bool sortAscending = true;
+
+        int optionTop = 0; // top of the directory row, in pixels (set by the first layout)
     };
 
 
@@ -1119,7 +1125,7 @@ namespace
             char* end = nullptr;
             const long value = strtol(p, &end, 10);
 
-            if (end == p || value < 10 || value > 3000)
+            if (end == p || value < 0 || (value > 0 && value < 10) || value > 3000)
                 return false;
 
             widths[count++] = static_cast<int>(value);
@@ -1129,7 +1135,11 @@ namespace
                 ++p;
         }
 
-        return count == kColumnCount;
+        if (count != kColumnCount)
+            return false;
+
+        // Never open the table with every column hidden.
+        return std::any_of(std::begin(widths), std::end(widths), [](int w) { return w > 0; });
     }
 
     void save_column_widths(HWND dlg)
@@ -1146,11 +1156,14 @@ namespace
         {
             int width = ListView_GetColumnWidth(list, i);
 
-            // A column dragged shut is saved as a thin sliver (see utag_listview_widths_text).
+            // A hidden column is saved as 0, one dragged to a sliver as 10
+            // (see utag_listview_widths_text).
             if (width >= 10)
                 usable = true;
-            else
+            else if (width > 0)
                 width = 10;
+            else
+                width = 0;
 
             if (i > 0)
                 text += ',';
@@ -1228,6 +1241,21 @@ namespace
             ListView_InsertColumn(list, i, &column);
         }
 
+        // Right-click on the header: show or hide columns. Hidden columns come back with
+        // their designed widths.
+        {
+            std::vector<int> defaults;
+
+            for (int i = 0; i < kColumnCount; ++i)
+            {
+                RECT columnBounds = { 0, 0, widths[i], 0 };
+                MapDialogRect(dlg, &columnBounds);
+                defaults.push_back(columnBounds.right);
+            }
+
+            utag_listview_enable_column_menu(list, defaults);
+        }
+
         // Apply the theme only after the ListView and header exist.
         // Colors and list font of the active user interface (DUI / CUI).
         const utag_theme theme = utag_get_theme();
@@ -1236,9 +1264,43 @@ namespace
         apply_list_theme(list,
             theme.valid ? utag_theme_is_dark(theme) : dialog_is_dark(dlg), theme);
         utag_theme_listview_attach(dlg, list, theme); // the UI's selection colors
+
+        // Make the boxes and buttons fit the font in use (large fonts, high DPI).
+        utag_theme_fit_pane_to_font(dlg, kIdAllList);
     }
 
     // ---- the options under the search box ----------------------------------------------
+
+    // Offered by the Country drop-down; any other text can be typed in as well.
+    const wchar_t* const kCountryNames[] =
+    {
+        L"Afghanistan", L"Albania", L"Algeria", L"Andorra", L"Angola", L"Argentina", L"Armenia",
+        L"Australia", L"Austria", L"Azerbaijan", L"Bahamas", L"Bahrain", L"Bangladesh", L"Barbados",
+        L"Belarus", L"Belgium", L"Belize", L"Benin", L"Bhutan", L"Bolivia", L"Bosnia and Herzegovina",
+        L"Botswana", L"Brazil", L"Brunei", L"Bulgaria", L"Burkina Faso", L"Burundi", L"Cambodia",
+        L"Cameroon", L"Canada", L"Cape Verde", L"Central African Republic", L"Chad", L"Chile", L"China",
+        L"Colombia", L"Comoros", L"Congo", L"Costa Rica", L"Croatia", L"Cuba", L"Cyprus", L"Czech Republic",
+        L"Denmark", L"Djibouti", L"Dominican Republic", L"Ecuador", L"Egypt", L"El Salvador",
+        L"Equatorial Guinea", L"Eritrea", L"Estonia", L"Eswatini", L"Ethiopia", L"Fiji", L"Finland",
+        L"France", L"Gabon", L"Gambia", L"Georgia", L"Germany", L"Ghana", L"Greece", L"Guatemala", L"Guinea",
+        L"Guyana", L"Haiti", L"Honduras", L"Hong Kong", L"Hungary", L"Iceland", L"India", L"Indonesia",
+        L"Iran", L"Iraq", L"Ireland", L"Israel", L"Italy", L"Ivory Coast", L"Jamaica", L"Japan", L"Jordan",
+        L"Kazakhstan", L"Kenya", L"Kosovo", L"Kuwait", L"Kyrgyzstan", L"Laos", L"Latvia", L"Lebanon",
+        L"Lesotho", L"Liberia", L"Libya", L"Liechtenstein", L"Lithuania", L"Luxembourg", L"Macao",
+        L"Madagascar", L"Malawi", L"Malaysia", L"Maldives", L"Mali", L"Malta", L"Mauritania", L"Mauritius",
+        L"Mexico", L"Moldova", L"Monaco", L"Mongolia", L"Montenegro", L"Morocco", L"Mozambique", L"Myanmar",
+        L"Namibia", L"Nepal", L"Netherlands", L"New Zealand", L"Nicaragua", L"Niger", L"Nigeria",
+        L"North Korea", L"North Macedonia", L"Norway", L"Oman", L"Pakistan", L"Palestine", L"Panama",
+        L"Papua New Guinea", L"Paraguay", L"Peru", L"Philippines", L"Poland", L"Portugal", L"Puerto Rico",
+        L"Qatar", L"Romania", L"Russia", L"Rwanda", L"Saudi Arabia", L"Senegal", L"Serbia", L"Seychelles",
+        L"Sierra Leone", L"Singapore", L"Slovakia", L"Slovenia", L"Somalia", L"South Africa", L"South Korea",
+        L"South Sudan", L"Spain", L"Sri Lanka", L"Sudan", L"Suriname", L"Sweden", L"Switzerland", L"Syria",
+        L"Taiwan", L"Tajikistan", L"Tanzania", L"Thailand", L"Togo", L"Trinidad and Tobago", L"Tunisia",
+        L"Turkey", L"Turkmenistan", L"Uganda", L"Ukraine", L"United Arab Emirates", L"United Kingdom",
+        L"United States", L"Uruguay", L"Uzbekistan", L"Venezuela", L"Vietnam", L"Yemen", L"Zambia",
+        L"Zimbabwe",
+    };
+
 
     std::string read_item_text(HWND dlg, int id)
     {
@@ -1284,6 +1346,8 @@ namespace
     search_filters read_filters(HWND dlg)
     {
         search_filters f;
+        if (IsDlgButtonChecked(dlg, kIdAllShowFilters) != BST_CHECKED)
+            return f; // hidden filters are not applied
         f.country = split_words(read_item_text(dlg, kIdAllCountry));
         f.genre = split_words(read_item_text(dlg, kIdAllGenre));
         f.minBitrate = read_item_number(dlg, kIdAllBitrateMin);
@@ -1645,24 +1709,47 @@ namespace
             "Importing " + std::to_string(count) + " station(s)...");
     }
 
-    // The rows under the search box are laid out here, in pixels, after the user
-    // interface's font was applied (it is often wider than the 8 pt Segoe UI the
-    // dialog was designed in):
-    //   row 1 (template)  search box and Search button
-    //   row 2             directory check boxes
-    //   row 3             Country, Genre, Bitrate min to max, Max results
-    // and the result list starts below row 3. Every box is sized to its own text.
+    // The rows of the pane are laid out here, in pixels, after the user interface's font
+    // was applied (it is often wider than the 8 pt Segoe UI the dialog was designed in):
+    //   row 1  search box, the filters (Country, Genre, Bitrate min to max, Max results)
+    //          and the Search button; the filters are hidden when "Show filters" is off
+    //          (and then not applied) and the search box takes their place
+    //   row 2  the "Show filters" check box, at the x of the Country box; the directory
+    //          check boxes share the row when they fit to its left, else they take row 3
+    // and the result list starts below the last row. The filter boxes have no captions of their
+    // own: they carry a cue text (Country, Genre, Min, Max, Max results). Country is a
+    // drop-down list of countries that also takes free text.
+    // Runs again when the check box is toggled and after the host resized the pane.
     void layout_option_rows(HWND dlg)
     {
-        const int checkIds[] = { kIdAllRadio, kIdAllTunein, kIdAllIcecast, kIdAllRcast, kIdAllLive365 };
+        const int checkIds[] = { kIdAllRadio, kIdAllTunein, kIdAllIcecast, kIdAllRcast, kIdAllLive365, kIdAllShowFilters };
+        const int filterIds[] = {
+            kIdAllCountry, kIdAllGenre, kIdAllBitrateMin, kIdAllLabelTo,
+            kIdAllBitrateMax, kIdAllLabelKbps, kIdAllMaxResults };
+
+        auto* state = reinterpret_cast<all_state*>(GetWindowLongPtrW(dlg, DWLP_USER));
 
         const HWND first = GetDlgItem(dlg, checkIds[0]);
-        if (first == nullptr)
+        const HWND search = GetDlgItem(dlg, kIdAllSearch);
+        const HWND button = GetDlgItem(dlg, IDOK);
+        if (first == nullptr || search == nullptr || button == nullptr || state == nullptr)
             return;
 
-        RECT firstRect = {};
-        GetWindowRect(first, &firstRect);
-        MapWindowPoints(nullptr, dlg, reinterpret_cast<POINT*>(&firstRect), 2);
+        const auto rect_in_dialog = [&](HWND control)
+        {
+            RECT r = {};
+            GetWindowRect(control, &r);
+            MapWindowPoints(nullptr, dlg, reinterpret_cast<POINT*>(&r), 2);
+            return r;
+        };
+
+        const RECT firstRect = rect_in_dialog(first);
+        const RECT searchRect = rect_in_dialog(search);
+        const RECT buttonRect = rect_in_dialog(button);
+
+        // Row 2 sits where the template put the check boxes.
+        if (state->optionTop == 0)
+            state->optionTop = firstRect.top;
 
         const HDC dc = GetDC(dlg);
         if (dc == nullptr)
@@ -1684,88 +1771,153 @@ namespace
             return static_cast<int>(extent.cx);
         };
 
-        const int left = firstRect.left;
-        const int gap = 14;
-        const int glyph = GetSystemMetrics(SM_CXMENUCHECK) + 8; // check mark and its gap
-        const int checkTop = firstRect.top;
+        const bool showFilters = IsDlgButtonChecked(dlg, kIdAllShowFilters) == BST_CHECKED;
+
+        const int average = metrics.tmAveCharWidth;
+        const int gap = 9;       // between boxes
+        const int tight = 4;     // around "to" and "kbps"
+        const int editTop = searchRect.top;
+        const int editHeight = searchRect.bottom - searchRect.top;
+        const int labelTop = editTop + (editHeight - metrics.tmHeight) / 2;
+
+        // Row 1: the filters sit between the search box and the Search button.
+        for (const int id : filterIds)
+        {
+            const HWND control = GetDlgItem(dlg, id);
+            if (control != nullptr)
+                ShowWindow(control, showFilters ? SW_SHOWNA : SW_HIDE);
+        }
+
+        const int dropArrow = GetSystemMetrics(SM_CXVSCROLL);
+        const int countryWidth = average * 10 + 10 + dropArrow; // a drop-down box
+        const int genreWidth = average * 10 + 10;
+        const int bitrateWidth = average * 5 + 10;
+        const int toWidth = textWidth(GetDlgItem(dlg, kIdAllLabelTo)) + 2;
+        const int kbpsWidth = textWidth(GetDlgItem(dlg, kIdAllLabelKbps)) + 2;
+        const int maxWidth = average * 11 + 10;
+
+        const int total = countryWidth + gap + genreWidth + gap + bitrateWidth + tight + toWidth +
+            tight + bitrateWidth + tight + kbpsWidth + gap + maxWidth;
+
+        // Where the filters start (the Country box). Never squeeze the search box below a
+        // usable width. The "Show filters" check box stays at this x also while the filters
+        // are hidden.
+        const int minSearch = average * 14;
+        const int countryX = (std::max)(static_cast<int>(buttonRect.left) - gap - total,
+            static_cast<int>(searchRect.left) + minSearch + gap);
+
+        const int searchRight = showFilters ? countryX - gap : static_cast<int>(buttonRect.left) - gap;
+
+        if (showFilters)
+        {
+            int x = countryX;
+
+            const auto place_edit = [&](int id, int width)
+            {
+                const HWND edit = GetDlgItem(dlg, id);
+                if (edit != nullptr)
+                    SetWindowPos(edit, nullptr, x, editTop, width, editHeight, SWP_NOZORDER | SWP_NOACTIVATE);
+                x += width;
+            };
+
+            const auto place_label = [&](int id, int width)
+            {
+                const HWND label = GetDlgItem(dlg, id);
+                if (label != nullptr)
+                    SetWindowPos(label, nullptr, x, labelTop, width, metrics.tmHeight, SWP_NOZORDER | SWP_NOACTIVATE);
+                x += width;
+            };
+
+            // The Country drop-down: its window height also sets how tall the list drops.
+            {
+                const HWND combo = GetDlgItem(dlg, kIdAllCountry);
+                if (combo != nullptr)
+                {
+                    SendMessageW(combo, CB_SETITEMHEIGHT, static_cast<WPARAM>(-1), (std::max)(editHeight - 6, 8));
+                    SetWindowPos(combo, nullptr, x, editTop, countryWidth, editHeight + average * 30,
+                        SWP_NOZORDER | SWP_NOACTIVATE);
+                    SendMessageW(combo, CB_SETDROPPEDWIDTH, average * 28, 0);
+                }
+                x += countryWidth;
+            }
+
+            x += gap;
+            place_edit(kIdAllGenre, genreWidth);
+            x += gap;
+            place_edit(kIdAllBitrateMin, bitrateWidth);
+            x += tight;
+            place_label(kIdAllLabelTo, toWidth);
+            x += tight;
+            place_edit(kIdAllBitrateMax, bitrateWidth);
+            x += tight;
+            place_label(kIdAllLabelKbps, kbpsWidth);
+            x += gap;
+            place_edit(kIdAllMaxResults, maxWidth);
+        }
+
+        SetWindowPos(search, nullptr, searchRect.left, searchRect.top,
+            (std::max)(searchRight - static_cast<int>(searchRect.left), 40), editHeight,
+            SWP_NOZORDER | SWP_NOACTIVATE);
+
+        // Row 2: the "Show filters" check box, at the x of the Country box. The directory
+        // check boxes share the row when they fit to its left, else they take row 3.
+        const int checkTop = state->optionTop;
         const int checkHeight = (std::max)(static_cast<int>(firstRect.bottom - firstRect.top),
             static_cast<int>(metrics.tmHeight) + 2);
+        const int glyph = GetSystemMetrics(SM_CXMENUCHECK) + 8; // check mark and its gap
+        const int boxGap = 14;
 
-        // Row 2.
+        const int directoryIds[] = { kIdAllRadio, kIdAllTunein, kIdAllIcecast, kIdAllRcast, kIdAllLive365 };
+        int directoriesWidth = 0;
+        for (const int id : directoryIds)
+        {
+            const HWND box = GetDlgItem(dlg, id);
+            if (box != nullptr)
+                directoriesWidth += glyph + textWidth(box) + boxGap;
+        }
+
+        const int left = firstRect.left;
+        const bool sameRow = left + directoriesWidth <= countryX;
+        const int directoriesTop = sameRow ? checkTop : checkTop + checkHeight + 4;
+        const int rowsBottom = directoriesTop + checkHeight;
+
+        {
+            const HWND box = GetDlgItem(dlg, kIdAllShowFilters);
+            if (box != nullptr)
+                SetWindowPos(box, nullptr, countryX, checkTop, glyph + textWidth(box), checkHeight,
+                    SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+
         int x = left;
-        for (const int id : checkIds)
+        for (const int id : directoryIds)
         {
             const HWND box = GetDlgItem(dlg, id);
             if (box == nullptr)
                 continue;
 
             const int width = glyph + textWidth(box);
-            SetWindowPos(box, nullptr, x, checkTop, width, checkHeight, SWP_NOZORDER | SWP_NOACTIVATE);
-            x += width + gap;
+            SetWindowPos(box, nullptr, x, directoriesTop, width, checkHeight, SWP_NOZORDER | SWP_NOACTIVATE);
+            x += width + boxGap;
         }
-
-        // Row 3.
-        const int editHeight = metrics.tmHeight + 8;
-        const int rowTop = checkTop + checkHeight + 8;
-        const int labelTop = rowTop + (editHeight - metrics.tmHeight) / 2;
-        const int average = metrics.tmAveCharWidth;
-
-        x = left;
-
-        const auto place_label = [&](int id)
-        {
-            const HWND label = GetDlgItem(dlg, id);
-            if (label == nullptr)
-                return;
-
-            const int width = textWidth(label) + 2;
-            SetWindowPos(label, nullptr, x, labelTop, width, metrics.tmHeight, SWP_NOZORDER | SWP_NOACTIVATE);
-            x += width + 6;
-        };
-
-        const auto place_edit = [&](int id, int characters)
-        {
-            const HWND edit = GetDlgItem(dlg, id);
-            if (edit == nullptr)
-                return;
-
-            const int width = average * characters + 10;
-            SetWindowPos(edit, nullptr, x, rowTop, width, editHeight, SWP_NOZORDER | SWP_NOACTIVATE);
-            x += width + gap;
-        };
-
-        place_label(kIdAllLabelCountry);
-        place_edit(kIdAllCountry, 14);
-        place_label(kIdAllLabelGenre);
-        place_edit(kIdAllGenre, 14);
-        place_label(kIdAllLabelBitrate);
-        place_edit(kIdAllBitrateMin, 5);
-        x -= gap - 6;
-        place_label(kIdAllLabelTo);
-        place_edit(kIdAllBitrateMax, 5);
-        x -= gap - 6;
-        place_label(kIdAllLabelKbps);
-        x += gap - 6;
-        place_label(kIdAllLabelMax);
-        place_edit(kIdAllMaxResults, 6);
 
         if (oldFont != nullptr)
             SelectObject(dc, oldFont);
         ReleaseDC(dlg, dc);
 
-        // The result list starts below row 3 and keeps its bottom edge.
+        // The result list starts below row 2 and keeps its bottom edge.
         const HWND list = GetDlgItem(dlg, kIdAllList);
         if (list != nullptr)
         {
-            RECT listRect = {};
-            GetWindowRect(list, &listRect);
-            MapWindowPoints(nullptr, dlg, reinterpret_cast<POINT*>(&listRect), 2);
+            const RECT listRect = rect_in_dialog(list);
+            const int top = rowsBottom + 8;
 
-            const int top = rowTop + editHeight + 8;
-            SetWindowPos(list, nullptr, listRect.left, top,
-                listRect.right - listRect.left,
-                (std::max)(static_cast<int>(listRect.bottom) - top, 40),
-                SWP_NOZORDER | SWP_NOACTIVATE);
+            if (listRect.top != top)
+            {
+                SetWindowPos(list, nullptr, listRect.left, top,
+                    listRect.right - listRect.left,
+                    (std::max)(static_cast<int>(listRect.bottom) - top, 40),
+                    SWP_NOZORDER | SWP_NOACTIVATE);
+            }
         }
     }
 
@@ -1789,20 +1941,28 @@ namespace
 
             // Create the ListView after the hooks have been applied.
             create_results_table(dlg);
+
+            // The Show filters box keeps its state from the last time (filters shown by default).
+            CheckDlgButton(dlg, kIdAllShowFilters,
+                (utag_pane_services_load(dlg) & kServicesFiltersHidden) != 0 ? BST_UNCHECKED : BST_CHECKED);
+
             layout_option_rows(dlg); // after the UI font was applied
 
             SendDlgItemMessageW(dlg, kIdAllSearch, EM_SETCUEBANNER, TRUE,
                 reinterpret_cast<LPARAM>(L"Press Enter to search all directories; typing also narrows the list"));
-            SendDlgItemMessageW(dlg, kIdAllCountry, EM_SETCUEBANNER, FALSE,
-                reinterpret_cast<LPARAM>(L"e.g. Greece"));
+            SendDlgItemMessageW(dlg, kIdAllCountry, CB_SETCUEBANNER, 0,
+                reinterpret_cast<LPARAM>(L"Country"));
+
+            for (const wchar_t* name : kCountryNames)
+                SendDlgItemMessageW(dlg, kIdAllCountry, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(name));
             SendDlgItemMessageW(dlg, kIdAllGenre, EM_SETCUEBANNER, FALSE,
-                reinterpret_cast<LPARAM>(L"e.g. jazz"));
+                reinterpret_cast<LPARAM>(L"Genre"));
             SendDlgItemMessageW(dlg, kIdAllBitrateMin, EM_SETCUEBANNER, FALSE,
-                reinterpret_cast<LPARAM>(L"min"));
+                reinterpret_cast<LPARAM>(L"Min"));
             SendDlgItemMessageW(dlg, kIdAllBitrateMax, EM_SETCUEBANNER, FALSE,
-                reinterpret_cast<LPARAM>(L"max"));
+                reinterpret_cast<LPARAM>(L"Max"));
             SendDlgItemMessageW(dlg, kIdAllMaxResults, EM_SETCUEBANNER, FALSE,
-                reinterpret_cast<LPARAM>(L"all"));
+                reinterpret_cast<LPARAM>(L"Max results"));
 
             {
                 // The directory boxes keep their state from the last time.
@@ -1879,6 +2039,12 @@ namespace
                 return TRUE;
             }
 
+            if (id == kIdAllShowFilters)
+            {
+                layout_option_rows(dlg);
+                return TRUE;
+            }
+
             if (id == kIdAllSelectAll)
             {
                 ListView_SetItemState(
@@ -1925,6 +2091,16 @@ namespace
             }
             break;
 
+        case WM_SIZE:
+            // The host sets the list's size from the pane's designed layout right after this;
+            // the rows are laid out again once it is done.
+            PostMessageW(dlg, kMsgAllRelayout, 0, 0);
+            break;
+
+        case kMsgAllRelayout:
+            layout_option_rows(dlg);
+            return TRUE;
+
         case WM_DESTROY:
             save_column_widths(dlg);
             {
@@ -1936,6 +2112,9 @@ namespace
                     if (IsDlgButtonChecked(dlg, ids[i]) == BST_CHECKED)
                         services |= 1 << i;
                 }
+
+                if (IsDlgButtonChecked(dlg, kIdAllShowFilters) != BST_CHECKED)
+                    services |= kServicesFiltersHidden;
 
                 utag_pane_services_save(dlg, services);
             }
@@ -1959,6 +2138,7 @@ namespace
         constexpr WORD kButton = 0x0080;
         constexpr WORD kEdit = 0x0081;
         constexpr WORD kStatic = 0x0082;
+        constexpr WORD kCombo = 0x0085;
 
         dialog_template t;
 
@@ -1975,6 +2155,15 @@ namespace
             8, 7, 424, 13,
             kIdAllSearch,
             L"");
+
+        // Filters, on the search row (positions and sizes are set by layout_option_rows).
+        t.item(kCombo, CBS_DROPDOWN | CBS_AUTOHSCROLL | CBS_NOINTEGRALHEIGHT | WS_VSCROLL | WS_TABSTOP, 200, 7, 50, 100, kIdAllCountry, L"");
+        t.item(kEdit, ES_AUTOHSCROLL | WS_BORDER | WS_TABSTOP, 244, 7, 40, 13, kIdAllGenre, L"");
+        t.item(kEdit, ES_AUTOHSCROLL | ES_NUMBER | WS_BORDER | WS_TABSTOP, 288, 7, 28, 13, kIdAllBitrateMin, L"");
+        t.item(kStatic, SS_LEFT, 318, 8, 10, 10, kIdAllLabelTo, L"to");
+        t.item(kEdit, ES_AUTOHSCROLL | ES_NUMBER | WS_BORDER | WS_TABSTOP, 330, 7, 28, 13, kIdAllBitrateMax, L"");
+        t.item(kStatic, SS_LEFT, 362, 8, 20, 10, kIdAllLabelKbps, L"kbps");
+        t.item(kEdit, ES_AUTOHSCROLL | ES_NUMBER | WS_BORDER | WS_TABSTOP, 386, 7, 44, 13, kIdAllMaxResults, L"");
 
         t.item(
             kButton,
@@ -2018,18 +2207,12 @@ namespace
             kIdAllLive365,
             L"Live365");
 
-        // Filters (positions are set by layout_option_rows).
-        t.item(kStatic, SS_LEFT, 8, 41, 30, 10, kIdAllLabelCountry, L"Country:");
-        t.item(kEdit, ES_AUTOHSCROLL | WS_BORDER | WS_TABSTOP, 40, 40, 70, 12, kIdAllCountry, L"");
-        t.item(kStatic, SS_LEFT, 116, 41, 30, 10, kIdAllLabelGenre, L"Genre:");
-        t.item(kEdit, ES_AUTOHSCROLL | WS_BORDER | WS_TABSTOP, 148, 40, 70, 12, kIdAllGenre, L"");
-        t.item(kStatic, SS_LEFT, 224, 41, 36, 10, kIdAllLabelBitrate, L"Bitrate:");
-        t.item(kEdit, ES_AUTOHSCROLL | ES_NUMBER | WS_BORDER | WS_TABSTOP, 262, 40, 28, 12, kIdAllBitrateMin, L"");
-        t.item(kStatic, SS_LEFT, 294, 41, 10, 10, kIdAllLabelTo, L"to");
-        t.item(kEdit, ES_AUTOHSCROLL | ES_NUMBER | WS_BORDER | WS_TABSTOP, 306, 40, 28, 12, kIdAllBitrateMax, L"");
-        t.item(kStatic, SS_LEFT, 338, 41, 20, 10, kIdAllLabelKbps, L"kbps");
-        t.item(kStatic, SS_LEFT, 366, 41, 50, 10, kIdAllLabelMax, L"Max results:");
-        t.item(kEdit, ES_AUTOHSCROLL | ES_NUMBER | WS_BORDER | WS_TABSTOP, 420, 40, 36, 12, kIdAllMaxResults, L"");
+        t.item(
+            kButton,
+            BS_AUTOCHECKBOX | WS_TABSTOP,
+            310, 25, 60, 10,
+            kIdAllShowFilters,
+            L"Show filters");
 
         t.item(
             kStatic,

@@ -4,6 +4,8 @@
 #include <commctrl.h>
 #include <uxtheme.h>
 #include <algorithm>
+#include <cstdlib>
+#include <string>
 #include <vector>
 
 #pragma comment(lib, "UxTheme.lib")
@@ -26,6 +28,12 @@ namespace
     constexpr int kPrefLogoFileOps = 2012;
     constexpr int kPrefIcecastPreload = 2040; // (2018 is kPrefImportDefined)
     constexpr int kPrefFooTuner = 2060;
+    constexpr int kPrefRcastLabel = 2070;
+    constexpr int kPrefRcastPages = 2071;
+    constexpr int kPrefAlbumName = 2072;
+    constexpr int kPrefAdblock = 2073;
+    constexpr int kPrefAdblockLabel = 2074;
+    constexpr int kPrefAdblockHosts = 2075;
     constexpr int kPrefRelativeRefs = 2013;
     constexpr int kPrefTabs = 2014;
     constexpr int kPrefPlRcast = 2015;
@@ -80,12 +88,13 @@ namespace
             dialog_template t;
             t.begin(
                 WS_CHILD | DS_CONTROL | WS_VSCROLL,
-                0, 0, 280, 288,
+                0, 0, 280, 300,
                 L"", L"Segoe UI", 8);
 
             // The tab strip (runtime-created, see create_tabs) occupies the top
             // 17 dialog units. Pages: 1 "General", 2 "Playlists" (the Default
-            // folder and Playlists groups), 3 "Messages and files".
+            // folder and Playlists groups), 3 "Options1" (messages, local files, colours
+            // and fonts, FooTuner, RCAST), 4 "Options2" (tags, Web tab).
 
             // ---- Tab 1: General
             // Playback
@@ -135,15 +144,6 @@ namespace
                 8, 208, 264, 24, kPrefIcecastPreload,
                 L"Download the Icecast directory in the background when "
                 L"foobar2000 starts, so Search finds Icecast stations at once");
-
-            // FooTuner
-            t.item(kButton, kGroup,
-                0, 238, 280, 38, 0xFFFF, L"FooTuner");
-
-            t.item(kButton, kCheck,
-                8, 250, 264, 24, kPrefFooTuner,
-                L"When a .utag file is created for a stream, add the station to "
-                L"the FooTuner Station Directory");
 
             // ---- Tab 2: Playlists
             // (the group boxes are matched by their titles in tab_of())
@@ -228,7 +228,7 @@ namespace
                 8, 244, 264, 10, kPrefImportDefined,
                 L"Import commands add to the playlists above, not to new playlists");
 
-            // ---- Tab 3: Messages and files
+            // ---- Tab 3: Options1
             // (the group boxes are matched by their titles in tab_of())
             t.item(kButton, kGroup,
                 0, 17, 280, 49, 0xFFFF, L"Messages");
@@ -268,6 +268,54 @@ namespace
             t.item(kCombo,
                 CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP,
                 8, 176, 264, 60, kPrefTheme, L"");
+
+            // FooTuner (Options1)
+            t.item(kButton, kGroup,
+                0, 203, 280, 38, 0xFFFF, L"FooTuner");
+
+            t.item(kButton, kCheck,
+                8, 215, 264, 24, kPrefFooTuner,
+                L"When a .utag file is created for a stream, add the station to "
+                L"the FooTuner Station Directory");
+
+            // RCAST Directory (Options1)
+            t.item(kButton, kGroup,
+                0, 247, 280, 44, 0xFFFF, L"RCAST Directory");
+
+            t.item(kStatic, SS_LEFT,
+                8, 259, 264, 10, kPrefRcastLabel,
+                L"Result pages a search reads (60 stations per page; 0 = all pages):");
+
+            t.item(kEdit,
+                ES_AUTOHSCROLL | ES_NUMBER | WS_BORDER | WS_TABSTOP,
+                8, 273, 40, 13, kPrefRcastPages, L"");
+
+            // ---- Tab 4: Options2
+            // (the group boxes are matched by their titles in tab_of())
+            // Tags
+            t.item(kButton, kGroup,
+                0, 17, 280, 38, 0xFFFF, L"Tags");
+
+            t.item(kButton, kCheck,
+                8, 29, 264, 24, kPrefAlbumName,
+                L"Use the station name as the Album tag of new .utag files, "
+                L"instead of \"Stream\"");
+
+            // Web tab
+            t.item(kButton, kGroup,
+                0, 60, 280, 88, 0xFFFF, L"Web tab");
+
+            t.item(kButton, kCheck,
+                8, 72, 264, 10, kPrefAdblock,
+                L"Block ads and trackers (hosts blacklist)");
+
+            t.item(kStatic, SS_LEFT,
+                8, 86, 264, 10, kPrefAdblockLabel,
+                L"Extra blocked hosts, one per line (hosts file format is fine):");
+
+            t.item(kEdit,
+                ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN | WS_VSCROLL | WS_BORDER | WS_TABSTOP,
+                8, 98, 264, 44, kPrefAdblockHosts, L"");
 
             m_hwnd = CreateDialogIndirectParamW(
                 core_api::get_my_instance(),
@@ -315,6 +363,11 @@ namespace
             g_cfg_local_filename.set_string(playlist_utf8(kPrefFileName).c_str());
             g_cfg_import_defined_playlists = checked(kPrefImportDefined);
             g_cfg_theme_source = theme_selection();
+            g_cfg_rcast_max_pages = rcast_pages();
+            g_cfg_album_station_name = checked(kPrefAlbumName);
+            g_cfg_web_adblock = checked(kPrefAdblock);
+            g_cfg_web_blocklist.set_string(blocklist_text().c_str());
+            utag_web_blocklist_changed();
 
             g_cfg_playlist_radiobrowser.set_string(
                 playlist_utf8(kPrefPlRadioBrowser).c_str());
@@ -360,6 +413,10 @@ namespace
             SetDlgItemTextW(m_hwnd, kPrefFileName, L"");
             set_checked(kPrefImportDefined, false);
             SendDlgItemMessageW(m_hwnd, kPrefTheme, CB_SETCURSEL, 0, 0);
+            SetDlgItemTextW(m_hwnd, kPrefRcastPages, L"5");
+            set_checked(kPrefAlbumName, false);
+            set_checked(kPrefAdblock, true);
+            SetDlgItemTextW(m_hwnd, kPrefAdblockHosts, L"");
 
             SetDlgItemTextW(m_hwnd, kPrefPlRadioBrowser, L"RadioBrowser");
             SetDlgItemTextW(m_hwnd, kPrefPlTunein, L"Tunein");
@@ -393,6 +450,59 @@ namespace
                 trim_wide(read_dialog_text(m_hwnd, id)));
         }
 
+        // The extra blocked hosts as one text with "\n" line ends, without blank space at
+        // its end; and as the multi-line box wants it ("\r\n").
+        static std::string normalized_blocklist(const char* text)
+        {
+            std::string out;
+
+            if (text != nullptr)
+            {
+                for (const char c : std::string(text))
+                {
+                    if (c != '\r')
+                        out += c;
+                }
+            }
+
+            while (!out.empty() && (out.back() == '\n' || out.back() == ' ' || out.back() == '\t'))
+                out.pop_back();
+
+            return out;
+        }
+
+        static std::wstring blocklist_for_edit(const char* text)
+        {
+            std::string with_crlf;
+
+            for (const char c : normalized_blocklist(text))
+            {
+                if (c == '\n')
+                    with_crlf += '\r';
+
+                with_crlf += c;
+            }
+
+            return utf8_to_wide(with_crlf);
+        }
+
+        std::string blocklist_text() const
+        {
+            return normalized_blocklist(wide_to_utf8(read_dialog_text(m_hwnd, kPrefAdblockHosts)).c_str());
+        }
+
+        // The RCAST page limit as typed: 0 (all pages) to 1000; an empty box means the default, 5.
+        int rcast_pages() const
+        {
+            const std::wstring text = trim_wide(read_dialog_text(m_hwnd, kPrefRcastPages));
+
+            if (text.empty())
+                return 5;
+
+            const long value = wcstol(text.c_str(), nullptr, 10);
+            return static_cast<int>((std::min)((std::max)(value, 0L), 1000L));
+        }
+
         std::string folder_utf8() const
         {
             return wide_to_utf8(
@@ -418,6 +528,10 @@ namespace
                 playlist_utf8(kPrefFileName) != std::string(g_cfg_local_filename.get_ptr()) ||
                 checked(kPrefImportDefined) != static_cast<bool>(g_cfg_import_defined_playlists) ||
                 theme_selection() != static_cast<int>(g_cfg_theme_source) ||
+                rcast_pages() != static_cast<int>(g_cfg_rcast_max_pages) ||
+                checked(kPrefAlbumName) != static_cast<bool>(g_cfg_album_station_name) ||
+                checked(kPrefAdblock) != static_cast<bool>(g_cfg_web_adblock) ||
+                blocklist_text() != normalized_blocklist(g_cfg_web_blocklist.get_ptr()) ||
                 playlist_utf8(kPrefPlRadioBrowser) !=
                 std::string(g_cfg_playlist_radiobrowser.get_ptr()) ||
                 playlist_utf8(kPrefPlTunein) !=
@@ -458,6 +572,12 @@ namespace
             SendDlgItemMessageW(m_hwnd, kPrefFileName, EM_SETCUEBANNER, TRUE,
                 reinterpret_cast<LPARAM>(L"e.g. %artist% - %title%  (empty: the title or file name)"));
             set_checked(kPrefImportDefined, g_cfg_import_defined_playlists);
+            SetDlgItemTextW(m_hwnd, kPrefRcastPages, std::to_wstring(static_cast<int>(g_cfg_rcast_max_pages)).c_str());
+            set_checked(kPrefAlbumName, g_cfg_album_station_name);
+            set_checked(kPrefAdblock, g_cfg_web_adblock);
+
+            SendDlgItemMessageW(m_hwnd, kPrefAdblockHosts, EM_LIMITTEXT, 2000000, 0);
+            SetDlgItemTextW(m_hwnd, kPrefAdblockHosts, blocklist_for_edit(g_cfg_web_blocklist.get_ptr()).c_str());
 
             if (SendDlgItemMessageW(m_hwnd, kPrefTheme, CB_GETCOUNT, 0, 0) <= 0)
             {
@@ -591,7 +711,7 @@ namespace
             bool group = false; // group box: grows with the rows inside it
             bool check = false; // check box: wraps its text, glyph on the left
             bool flow = false;  // height follows the wrapped text
-            int tab = 0;        // page: 0 General, 1 Playlists, 2 Messages and files, -1 on every page
+            int tab = 0;        // page: 0 General, 1 Playlists, 2 Options1, 3 Options2, -1 on every page
         };
 
         struct placed
@@ -643,7 +763,16 @@ namespace
             case kPrefFileName:
             case kPrefThemeLabel:
             case kPrefTheme:
-                return 2; // Messages and files
+            case kPrefFooTuner:
+            case kPrefRcastLabel:
+            case kPrefRcastPages:
+                return 2; // Options1
+
+            case kPrefAlbumName:
+            case kPrefAdblock:
+            case kPrefAdblockLabel:
+            case kPrefAdblockHosts:
+                return 3; // Options2
             }
 
             // Group boxes have no id; they are told apart by their title.
@@ -658,8 +787,14 @@ namespace
 
                 if (_wcsicmp(text, L"Messages") == 0 ||
                     _wcsicmp(text, L"Local files") == 0 ||
-                    _wcsicmp(text, L"Colours and fonts") == 0)
+                    _wcsicmp(text, L"Colours and fonts") == 0 ||
+                    _wcsicmp(text, L"FooTuner") == 0 ||
+                    _wcsicmp(text, L"RCAST Directory") == 0)
                     return 2;
+
+                if (_wcsicmp(text, L"Tags") == 0 ||
+                    _wcsicmp(text, L"Web tab") == 0)
+                    return 3;
             }
 
             return 0;
@@ -687,9 +822,9 @@ namespace
                 SendMessageW(m_hwnd, WM_GETFONT, 0, 0), TRUE);
 
             static const wchar_t* const titles[] =
-                { L"General", L"Playlists", L"Messages and files" };
+                { L"General", L"Playlists", L"Options1", L"Options2" };
 
-            for (int i = 0; i < 3; ++i)
+            for (int i = 0; i < 4; ++i)
             {
                 TCITEMW item{};
                 item.mask = TCIF_TEXT;
@@ -765,7 +900,8 @@ namespace
                 }
                 else if (_wcsicmp(cls, L"Edit") == 0)
                 {
-                    kind = resize_kind::stretch;
+                    // The page-count box is a short number box: it keeps its width.
+                    kind = GetDlgCtrlID(c) == kPrefRcastPages ? resize_kind::fixed : resize_kind::stretch;
                 }
                 else if (_wcsicmp(cls, L"Static") == 0 &&
                     (r.right - r.left) > m_designW / 2)
@@ -1244,6 +1380,8 @@ namespace
                 case kPrefIcecastPreload:
                 case kPrefFooTuner:
                 case kPrefRelativeRefs:
+                case kPrefAlbumName:
+                case kPrefAdblock:
                     if (HIWORD(wp) == BN_CLICKED)
                         self->m_callback->on_state_changed();
                     break;
@@ -1253,6 +1391,8 @@ namespace
                         self->m_callback->on_state_changed();
                     break;
 
+                case kPrefRcastPages:
+                case kPrefAdblockHosts:
                 case kPrefFolder:
                 case kPrefPlRadioBrowser:
                 case kPrefPlTunein:

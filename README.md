@@ -28,10 +28,11 @@ A `.utag` file stores a source URL and metadata. foobar2000 can scan and tag the
 ## Features
 
 - **Media Library support:** `.utag` files can be scanned without connecting to the stream.
-- **Editable metadata:** tag changes are saved in the `.utag` JSON file.
+- **Editable metadata:** tag changes are saved in the `.utag` JSON file. New station files can use the station name as their Album tag instead of `Stream`.
 - **Stream URL access:** the URL is available in Properties as the reserved `@` field and can be displayed with `%__@%`.
 - **Multiple ways to add stations:** create files from playlist tracks, enter a stream URL, or import stations from Radio Browser, TuneIn and Icecast by search terms, or pick them in the Radio Browser, TuneIn, Icecast, RCAST and Live365 directories.
-- **Directory search:** search all five supported directories together or browse each directory separately. Every tab credits its directory with a link to the official page.
+- **Directory search:** search all five supported directories together or browse each directory separately. Directory tabs credit their sources with links to the official pages. Show or hide search filters and table columns, and control how many RCAST result pages are fetched.
+- **Web directory browser:** browse other station websites, save favourite directories, mute page audio, apply dark mode per site, block ads and trackers using a hosts blacklist, and create `.utag` files from links or detected streams.
 - **Station artwork:** assign a logo manually or download the station favicon.
 - **Playlist integration:** imported stations are added to configurable playlists.
 - **Local audio references:** a `.utag` file can reference a local audio file without changing its embedded metadata.
@@ -124,7 +125,7 @@ A `.utag` file is named after the station name (`station` or `name` tag), else t
 
 For **local audio files** you can choose the name yourself:
 
-- **Title formatting pattern:** in **Preferences → Tools → Utag Input → Messages and files → Local files**, enter a pattern such as `%artist% - %title%`. Path separators in the result are replaced by `_`, so the file always goes in the chosen folder. It is used by both commands, for local files only; streams keep the naming above. Leave it empty to keep the default. A track for which the pattern gives nothing falls back to the default name.
+- **Title formatting pattern:** in **Preferences → Tools → Utag Input → Options1 → Local files**, enter a pattern such as `%artist% - %title%`. Path separators in the result are replaced by `_`, so the file always goes in the chosen folder. It is used by both commands, for local files only; streams keep the naming above. Leave it empty to keep the default. A track for which the pattern gives nothing falls back to the default name.
 - **Save As dialog:** with **Create utag files...** and exactly one local audio file selected, the dialog is filled in with the pattern's result (or the default name) and you can type any name. If you pick a file that exists, you are asked before it is replaced.
 
 The `name` tag inside the file is not affected by the file name pattern.
@@ -139,9 +140,9 @@ When enabled, each track URL is looked up before the file is created:
 - If no station is found, or the lookup fails, the track's own tags are used and the result is reported.
 - Lookups run in the background and can be cancelled with **Abort**. Files already created are kept.
 
-The component derives the station name and title from the selected tracks and copies other metadata, including multi-value tags. It also adds `utag source` and, when the track has none, `album` = `Stream`.
+The component derives the station name and title from the selected tracks and copies other metadata, including multi-value tags. It also adds `utag source` and, when the track has no album, assigns `album` = `Stream` by default (or the station name if enabled in **Preferences → Tools → Utag Input → Options2 → Tags**).
 
-**Local audio files are different:** for a local file the component copies only the track's own tags, as they are, plus `@` and `duration`. It does not add `name`, `title`, `utag source` or the `Stream` album, so nothing overrides the file's own `TITLE` or `ALBUM`, and no Radio Browser lookup is made for it. Existing files are not overwritten; duplicate names receive a numeric suffix.
+**Local audio files are different:** for a local file the component copies only the track's own tags, as they are, plus `@` and `duration`. It does not add `name`, `title`, `utag source` or a default station album, so nothing overrides the file's own `TITLE` or `ALBUM`. No Radio Browser lookup is made for it. If its tags include a two-letter `countrycode`, the component can also generate a missing `countryflag`. Existing files are not overwritten; duplicate names receive a numeric suffix.
 
 Tracks that are already `.utag` files are skipped. Tracks without usable metadata may use a title- or URL-based filename.
 
@@ -196,7 +197,7 @@ Path rules:
 
 Playback, technical information and artwork use the resolved path. The text stored in `@` is never rewritten by Properties edits or tag saves.
 
-The preference **Write local file references as paths relative to the .utag file when creating utag files** is under **Preferences → Tools → Utag Input → Messages and files**. It is off by default. When enabled, playlist creation commands use relative paths if the audio file and `.utag` folder are on the same drive or share. Otherwise, an absolute path is used.
+The preference **Write local file references as paths relative to the .utag file when creating utag files** is under **Preferences → Tools → Utag Input → Options1**. It is off by default. When enabled, playlist creation commands use relative paths if the audio file and `.utag` folder are on the same drive or share. Otherwise, an absolute path is used.
 
 Existing `.utag` files are not converted automatically. Edit `@` manually if you want to change a reference. Moving a `.utag` file without moving its referenced audio in the same relative layout can break the reference; the component does not rewrite `@` when files move.
 
@@ -354,7 +355,9 @@ The tab opens empty. Nothing is downloaded until you:
 - Type a search and press **Enter** or **Search all**, or
 - Choose **Browse all**.
 
-Search uses the directory's server-side results and automatically follows all result pages. A very broad search may take some time; the progress window has an **Abort** button.
+**Search all** uses the directory's server-side results and automatically follows result pages, up to the limit in **Preferences → Tools → Utag Input → Options1 → RCAST Directory**. By default it reads up to **5 pages** (60 stations per page, up to 300 results before duplicate removal). Enter `0` to follow all available pages. A broad search may take some time; the progress window has an **Abort** button.
+
+**Browse all** loads only the first page initially. Use **Previous page** and **Next page** to browse the directory one page at a time; the search page limit does not apply to this manual browsing. The status line shows the current page.
 
 The search box also filters the displayed list as you type. Every word must appear in the station's name, genre or current song. Words from the previous search count as already matched. Press **Enter** or **Search all** to search the whole directory; press **Esc** to clear the box.
 
@@ -384,18 +387,43 @@ Each file gets the station's stream URL, genres, description, logo, format, bitr
 
 ### Web
 
-The **Web** tab of **File → Utag Input → Search Directories...** is a small web browser for directories. It shows the page you visited last the next time it opens.
+The **Web** tab of **File → Utag Input → Search Directories...** is a small web browser for directories, also available in the docked Search panel. It opens Internet-Radio.com initially and remembers the last HTTP(S) page visited.
 
 It needs the Microsoft Edge **WebView2 Runtime**, which is included with recent versions of Windows 10 and Windows 11. If it is missing, the tab says so; install the runtime from Microsoft.
 
-Use the address bar (**Enter** or **Go**) and the **◀**, **▶** and **Reload** buttons as in any browser. Links that would open a new window open in the same tab. Cookies and the browser cache are kept in the `foo_utag\webview2` folder of your foobar2000 profile.
+Use the address bar (**Enter** or **Go**) and the **◀**, **▶** and **Reload** buttons as in any browser. If you enter an address without a scheme, HTTPS is used. Links that would open a new window open in the same tab. Cookies and the browser cache are kept in the `foo_utag\webview2` folder of your foobar2000 profile. The Search window and panel share a WebView2 browser environment. The component retries browser startup and the initial page load if they fail temporarily.
+
+#### Saved directories
+
+The **Directories** drop-down includes a starter list: Radio Garden, Internet-Radio.com, radioko, radoxo, fmstream.org, SHOUTcast Directory, vTuner, Radio Browser, TuneIn, Icecast Directory, RCAST and Live365.
+
+- Choose a directory to open its website.
+- Click **Save page** to add the current HTTP(S) page. The page title is suggested as its name; you can change it before saving. An already saved URL is not added again.
+- Choose a saved directory and click **Remove** to remove it from the list.
+
+Your edited directory list is remembered, including any removed starter entries.
+
+#### Page appearance and sound
+
+- **Dark mode:** check this box on a site to remember a dark appearance for that site's domain and its subdomains. The browser requests the site's own dark color scheme first; if the page remains light, the component applies color inversion with hue correction and attempts to preserve the appearance of images and video. Uncheck the box to remove that site's dark-mode setting. Pages not selected follow the system's preferred color scheme. This is separate from the foobar2000 interface's colors.
+- **Mute:** silences the browser's page audio, not foobar2000 playback. Uncheck it to hear the page again. The setting is remembered and is off by default.
+
+#### Ad and tracker blocking
+
+In **Preferences → Tools → Utag Input → Options2 → Web tab**, **Block ads and trackers (hosts blacklist)** is enabled by default. It blocks supported resource requests to known advertising and tracking domains and their subdomains. Document navigation is not blocked.
+
+Add your own domains to **Extra blocked hosts**, one per line, or paste entries in hosts-file format (for example `0.0.0.0 ads.example.com`). Lines may contain `#` comments; the leading IP address is ignored. Extra entries are added to the built-in list. Apply the preferences and reload a page if needed to see the effect.
+
+This is host-based blocking, not a full browser ad-blocking extension; it does not remove every ad and may affect how a site works. Disable it if a directory does not work correctly.
+
+#### Create utag files from a page
 
 There are two ways to create a `.utag` file from a station on a page. Both are on the page's right-click menu, and the second is also the button at the bottom of the tab:
 
 - **Create utag from this link:** right-click a link, or an audio or video element. Its address is used for the station; the link's text names it. If the address is a playlist (`.pls`, `.m3u` or `.asx`), the playlist is read and its first stream is used.
 - **Create utag from the stream that is playing:** start a station in the page, then right-click it (or press **Create utag from playing stream**). The tab watches what the browser loads and remembers the last audio stream the page opened, together with what the server says about it: the station name, genre, bitrate and website from its ICY headers, and the format from its content type. The status line at the bottom shows what was found. Streams made of small pieces (HLS, DASH) are not picked up.
 
-The file is created in the default utag folder and added to the playlist set for the **Web** tab in Preferences. It gets the station name, stream address, format and bitrate when known, genre, the page address as `homepage`, and `utag source` = `Web`.
+The file is created in the default utag folder and added to the playlist set for the **Web** tab in Preferences. It gets the station name, stream address, format, bitrate and genre when known, plus `utag source` = `Web`. The `homepage` is the stream's `icy-url` when available, otherwise the page address. The Album tag follows the default album preference.
 
 Some sites do not allow their lists to be copied automatically. The Web tab only creates a file for the station you choose; check a site's terms before using what it offers.
 
@@ -415,7 +443,7 @@ Choose **File → Utag Input → Search Directories...** to open one window with
 | **Live365** | Search Live365 by name or genre. |
 | **Web** | A web browser for other directories: right-click a station to create a utag. |
 
-Each tab displays a station list with columns appropriate to its directory. The Radio Browser tab shows name, codec, bitrate, clicks, votes, country and tags, and number columns (bitrate, clicks, votes and TuneIn's reliability) are right-aligned. Double-click a row to open it or import it. A tab is built, and its directory loaded, the first time you open it.
+Each directory tab displays a station list with columns appropriate to its directory (the Web tab is a browser instead). The Radio Browser tab shows name, codec, bitrate, clicks, votes, country and tags, and number columns (bitrate, clicks, votes and TuneIn's reliability) are right-aligned. Double-click a row to open it or import it. A tab is built, and its directory loaded, the first time you open it.
 
 The window stays open while you continue using foobar2000. Imports and directory loading run in the background. Progress windows are centred over the Search window.
 
@@ -443,7 +471,7 @@ Rows show the source (`[Radio Browser]`, `[TuneIn]`, `[Icecast]`, `[RCAST]` or `
 - **Radio Browser:** searches station names.
 - **TuneIn:** searches stations only.
 - **Icecast:** matches every search word against station name, genre, codec, description and current song. The directory is downloaded the first time and kept for the session.
-- **RCAST:** uses its server-side search and follows all result pages. A broad search can take time.
+- **RCAST:** uses its server-side search and follows up to the configured number of result pages (5 by default; 0 means all). A broad search can take time.
 - **Live365:** searches station names. To list a genre, use the Live365 tab.
 
 If two directories list the same stream, it appears once and the Radio Browser entry is preferred. TuneIn results are not deduplicated against the other directories because TuneIn does not provide a direct stream URL until import.
@@ -452,9 +480,9 @@ If one directory fails, the others can still return results. The status line ide
 
 #### Filters
 
-Filters are applied to the combined results after the search. Leave a filter empty to disable it.
+Check **Show filters** (on by default) to display and use the country, genre, bitrate and max-results filters. Uncheck it to hide the filter boxes, expand the search field and ignore those filters on the next search; entered values remain available when you show the boxes again. The checkbox state is remembered. Filters are applied to the combined results when you search. Leave an individual filter empty to disable it.
 
-- **Country:** every entered word must match. Radio Browser uses the station's country name and code. Other directories (TuneIn, Icecast, RCAST and Live365) do not provide a country field, so the station name and description are searched instead.
+- **Country:** choose a country from the drop-down or type your own text. Every entered word must match. Radio Browser uses the station's country name and code. Other directories (TuneIn, Icecast, RCAST and Live365) do not provide a country field, so the station name and description are searched instead.
 - **Genre:** every entered word must match. Radio Browser uses tags; Icecast and Live365 use genre; RCAST uses the genre labels in its directory listing when available. TuneIn and RCAST entries without labels are matched against station name and description.
 - **Bitrate min to max (kbps):** set either or both limits. Radio Browser, Icecast and Live365 provide bitrate values, so TuneIn and RCAST results are excluded when a bitrate filter is active.
 - **Max results:** optionally limit the number of displayed stations. When no other filter is set, Radio Browser is also asked to return only that number to speed up large searches. The status line reports how many results were hidden and whether the list was capped.
@@ -473,9 +501,11 @@ The **Now playing** column shows the current song when a directory supplies it. 
 
 Click a column header to sort by that column; click it again to reverse the order. An arrow shows the current sort direction. Selected stations remain selected when sorting.
 
+**Show or hide columns:** right-click a table header and tick or untick column names. You can hide any column except the last visible one. Hidden columns do not remove station metadata or change the search itself. A column restored during the same session returns to its previous width (or a default width when it was hidden before opening the table). Column visibility is remembered along with column widths. This works in the All tab and each of the five individual directory result tables, in both the Search window and panel.
+
 Unknown values in the number columns (Bitrate, Clicks, Votes and Reliability) appear first in ascending order and last in descending order. To show the highest known values first, sort the column in descending order.
 
-Column widths and selected directory checkboxes are remembered. The other directory tabs also support column sorting and remember their widths. In Radio Browser and TuneIn, category and section entries stay in place while stations are sorted within their lists. Icecast and RCAST keep the selected sort order when refreshed or when another page is loaded.
+Column widths and visibility, selected directory checkboxes and the **Show filters** state are remembered. The other directory tabs also support column sorting and remember their widths. In Radio Browser and TuneIn, category and section entries stay in place while stations are sorted within their lists. Icecast and RCAST keep the selected sort order when refreshed or when another page is loaded.
 
 #### Importing from All
 
@@ -500,7 +530,7 @@ Differences from the window:
 
 - The panel has no **Close** button.
 - **Esc** only clears the search box.
-- The panel remembers its own column widths and, in the **All** tab, its own ticked directories, separate from the window's. A panel that has not saved anything yet starts from the window's. All panels share one set of these settings.
+- The panel remembers its own column widths and visibility and, in the **All** tab, its own ticked directories and **Show filters** state, separate from the window's. A panel that has not saved anything yet starts from the window's. All panels share one set of these settings.
 - The panel and window can be open at the same time.
 - You can add more than one panel.
 
@@ -514,12 +544,14 @@ The component writes metadata to the `.utag` file. The `@` field is reserved for
 
 When tags are saved, standard fields handled by the component are replaced with the values supplied by foobar2000. Other JSON fields are retained unless they conflict with fields being rewritten.
 
-A tag is written only when the provider supplies a non-empty value. Every `.utag` file created by the component receives:
+Provider-specific tags are written only when the provider supplies a non-empty value. Newly created stream `.utag` files receive:
 
 - `utag source` — identifies the source directory or creation method.
-- `album` — set to `Stream`.
+- `album` — set to `Stream` by default, or the station name when **Use the station name as the Album tag of new .utag files, instead of "Stream"** is enabled in **Preferences → Tools → Utag Input → Options2 → Tags** (falls back to `Stream` if no name is available).
 
-An existing `album` value on a playlist track is kept when using **Create utag files**. Existing `utag source` values on playlist tracks are also kept.
+An existing `album` value on a playlist track is kept when using **Create utag files**. Existing `utag source` values on playlist tracks are also kept. The album preference does not retag existing files or replace the album of a local audio file.
+
+**Country flags:** a two-letter `countrycode` (case-insensitive, for example `GR`) is converted into the corresponding Unicode flag emoji in `countryflag`. This applies when creating files, including from playlist metadata, and when saving tags. Creation keeps an existing non-empty flag; saving tags regenerates the flag to match a valid country code, replacing any previous flag. A missing or invalid code does not generate a flag. The component does not infer a country from a name or URL; flag rendering depends on the application's font support.
 
 For **Create utag files**:
 - Radio Browser lookup found: `utag source` is `Radio Browser`.
@@ -541,7 +573,7 @@ The table shows the fields written when a provider supplies a non-empty value.
 | `name` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `title` (same as name) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `utag source` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| `album` (`Stream`) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `album` (default album preference) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `genre` | ✓ | ✓ | — | ✓ | ✓ | ✓ |
 | `country` | ✓ | — | — | — | — | — |
 | `countrycode` | ✓ | — | — | — | — | — |
@@ -573,6 +605,7 @@ Additional details:
 - **TuneIn:** `location`, `description`, `genre`, `tunein_url` and `country_region_id` require the optional station-details preference. TuneIn does not provide a country code, so no `countryflag` is generated.
 - **RCAST:** station pages are read during import. Available page fields are saved, but now-playing information is not. Country and language are not inferred when the page does not provide them. `listeners` reflects the value at import time. `stream_source` stores the page's displayed **Audio source** (for example `live4.rcast.net:8176/stream`); the `stream.rcast.net` proxy is not used.
 - **Live365:** `genre` contains one value per Live365 genre. `codec` (`MP3` or `AAC`) and `bitrate` come from the stream details Live365 lists for the station, and `homepage` is the station's page on live365.com (`https://live365.com/station/<name>-<mount id>`). `description` and `mount_id` are saved when Live365 provides them. Live365 gives no country or language.
+- **Web:** the stream URL, station name and title, source and default album are saved, along with genre, codec, bitrate and homepage where available.
 - **Radio Browser tag lookup:** the Radio Browser column also describes **Search Radio Browser and tag**, **Add internet radio url and create utag** when lookup is enabled, and playlist creation when a lookup finds a station.
 
 ## Station logos and artwork
@@ -640,7 +673,7 @@ An existing logo is never replaced by an automatically downloaded favicon. The b
 
 ## Preferences
 
-Open **Preferences → Tools → Utag Input**. The options are grouped into three tabs: **General**, **Playlists** and **Messages and files**.
+Open **Preferences → Tools → Utag Input**. The options are grouped into four tabs: **General**, **Playlists**, **Options1** and **Options2**.
 
 ### General
 
@@ -658,13 +691,13 @@ Open **Preferences → Tools → Utag Input**. The options are grouped into thre
 **Icecast Directory**
 - **Download the Icecast directory in the background when foobar2000 starts:** disabled by default. When enabled, foobar2000 starts a quiet download about three seconds after startup. This lets the Icecast and All tabs, and the Icecast importer, use the directory without waiting for the first search. If the background download fails, the first search downloads it normally. A download started manually before the background download finishes takes precedence.
 
-**FooTuner**
-- **When a .utag file is created for a stream, add the station to the FooTuner Station Directory:** disabled by default. When enabled, every `.utag` file foo_utag creates for a stream (from the Search window, the import commands, **Add internet radio url** or **Create utag files...**) is also entered in the Station Directory of FooTuner Pro, which keeps its stations in `<user-data>\stations\stations_catalog.json` (`<foobar2000 folder>\user-data` for a portable install, otherwise `<profile folder>\user-data`).
-  - The entry has the station's name, stream address, genre, codec and bitrate. FooTuner's **m3u8** field is set to the `.utag` file itself, so FooTuner plays the station through foo_utag (with its tags and logo), and its "now playing" highlight finds the station.
-  - A station that is already in the directory (same stream address, ignoring `http`/`https`, a trailing slash and a default port) keeps its name; it gets the `.utag` file as its m3u8, and an empty genre, format, bitrate or logo is filled in.
-  - Local audio files are not stations and are not added.
-  - Only an existing catalog is changed. If FooTuner has not been started yet there is none, and nothing is written (FooTuner would otherwise skip its starter stations).
-  - Stations created in one go (an import) are written together, about a second and a half after the last one. FooTuner shows them the next time it reloads its catalog, which it does when it adds a station itself and otherwise within about a minute.
+			
+																																																																																																																																  
+																																																																		
+																																																												  
+														 
+																																										 
+																																																														 
 
 ### Playlists
 
@@ -704,7 +737,7 @@ Leave a name empty to use its default. A playlist is created if it does not exis
 
 The **Import commands add to the playlists above, not to new playlists** option is off by default. When off, the **Import...** window creates a new playlist named after the search and date. When on, those imports append to the corresponding service playlist instead.
 
-### Messages and files
+### Options1
 
 **Messages**
 - **Write messages to the foobar2000 console:** enabled by default.
@@ -714,6 +747,29 @@ The **Import commands add to the playlists above, not to new playlists** option 
 - **Write local file references as paths relative to the .utag file when creating utag files:** disabled by default. See [Relative file references](#relative-file-references).
 - **File name of utag files made from local audio files:** a title formatting pattern, empty by default. See [File names](#file-names).
 
+**Colours and fonts**
+- **Lists follow the colours and font of:** select Automatic (default), Default UI, Columns UI or system. See [Search-window colours and fonts](#search-window-colours-and-fonts).
+
+**FooTuner**
+- **When a .utag file is created for a stream, add the station to the FooTuner Station Directory:** disabled by default. When enabled, every `.utag` file foo_utag creates for a stream (from the Search window, the import commands, **Add internet radio url** or **Create utag files...**) is also entered in the Station Directory of FooTuner Pro, which keeps its stations in `<user-data>\stations\stations_catalog.json` (`<foobar2000 folder>\user-data` for a portable install, otherwise `<profile folder>\user-data`).
+  - The entry has the station's name, stream address, genre, codec and bitrate. FooTuner's **m3u8** field is set to the `.utag` file itself, so FooTuner plays the station through foo_utag (with its tags and logo), and its "now playing" highlight finds the station.
+  - A station that is already in the directory (same stream address, ignoring `http`/`https`, a trailing slash and a default port) keeps its name; it gets the `.utag` file as its m3u8, and an empty genre, format, bitrate or logo is filled in.
+  - Local audio files are not stations and are not added.
+  - Only an existing catalog is changed. If FooTuner has not been started yet there is none, and nothing is written (FooTuner would otherwise skip its starter stations).
+  - Stations created in one go (an import) are written together, about a second and a half after the last one. FooTuner shows them the next time it reloads its catalog, which it does when it adds a station itself and otherwise within about a minute.
+
+**RCAST Directory**
+- **Result pages a search reads (60 stations per page; 0 = all pages):** default 5. Enter a value from 0 to 1000; an empty field uses the default. Applies to searches in both the RCAST and All tabs, not manual page-by-page browsing.
+
+### Options2
+
+**Tags**
+- **Use the station name as the Album tag of new .utag files, instead of "Stream":** disabled by default. Applies to new stream files created from directories (including Web), by URL or from playlist tracks without an existing album. Local audio files keep their own metadata. See [Tags and metadata](#tags-and-metadata).
+
+**Web tab**
+- **Block ads and trackers (hosts blacklist):** enabled by default.
+- **Extra blocked hosts, one per line (hosts file format is fine):** empty by default; adds domains to the built-in blocklist. See [Ad and tracker blocking](#ad-and-tracker-blocking).
+
 Each preferences tab scrolls when the window is too short and expands to the available width.
 
 ### Search-window colours and fonts
@@ -722,11 +778,11 @@ The Search window and Station logo window use the colours and list font of your 
 
 - **Default UI:** uses the text, background and selection colours, plus the list font, from **Preferences → Display → Default User Interface**. Colours not overridden follow the system, including dark mode.
 - **Columns UI:** uses the global Columns UI text, background and selection colours, plus the **Items** font.
-- **Choose the source:** use **Preferences → Tools → Utag Input → Messages and files → Colours and fonts**. **Automatic** detects the active interface; other choices force Default UI, Columns UI or system colours.
+- **Choose the source:** use **Preferences → Tools → Utag Input → Options1 → Colours and fonts**. **Automatic** detects the active interface; other choices force Default UI, Columns UI or system colours.
 
 Colours and fonts are read when a window opens. Close and reopen it to apply changes. Selected rows use the interface's selection colour. The chosen font is also used for labels, edit boxes, buttons and checkboxes, including the small pickers and prompts.
 
-The windows keep their size. A font much larger than the dialog's default 8 pt Segoe UI may cause long labels or button text to be clipped.
+Search directory lists adapt their layout to the selected font and DPI: the tab strip grows to fit larger labels, search boxes and buttons resize, and the result list uses the remaining space. In the All tab, directory checkboxes can wrap to an extra row when space is limited. Very narrow panels or unusually large fonts may still need more space; enlarge the window or panel if controls do not fit.
 
 ## Playback behaviour
 
@@ -758,6 +814,8 @@ The component does not connect to a stream during a Media Library metadata scan.
 - Dark mode in the input box requires foobar2000 v2.0 or later. The folder chooser is a Windows dialog and follows the Windows theme.
 - Live365 search and genres use Live365's web API (`api.live365.com`) over HTTPS from a worker thread. The genre list is loaded once per session in the background and is not saved by the component. The format of the API response may change.
 - The Icecast directory is held in memory for the current session and is not saved by the component.
+- RCAST searches read at most the configured number of result pages by default; use 0 for all pages. Later-page failures can leave partial results.
+- The Web tab requires WebView2 Runtime; browser audio muting and the native preferred-color-scheme setting depend on runtime support. Its stream detector is intended for direct audio streams, not segmented HLS/DASH playback.
 - Artwork display may be affected by foobar2000's Album Art Viewer cache.
 
 ## Building from source
@@ -794,16 +852,18 @@ The **Web tab** uses Microsoft Edge WebView2. The project lists the NuGet packag
 | `utag_radio_browser.cpp`, `utag_radio_browse.cpp` | Radio Browser import, browsing and URL lookup |
 | `utag_icecast_browse.cpp` | Icecast import and browsing |
 | `utag_rcast_browse.cpp` | RCAST browsing, pagination, filtering and stream import |
-| `utag_web.cpp` | The Web tab: an Edge WebView2 browser and its right-click commands for creating utag files |
+| `utag_web.cpp` | Edge WebView2 browser, saved directories, muting, per-site dark mode, host-based ad blocking and stream/link import |
 | `utag_live365.cpp` | Live365 API requests, the Live365 tab and the All tab's Live365 search |
 | `utag_import_window.cpp` | The tabbed Import window (the tabs themselves are in the Radio Browser, TuneIn and Icecast files) |
 | `utag_attribution.cpp` | The "Data from ..." attribution link at the bottom of each Search tab |
-| `utag_search_all.cpp` | Combined All-tab search |
+| `utag_search_all.cpp` | Combined All-tab search, filtering, and result-table layout |
+| `utag_listview.h`, `utag_theme.h` | Shared table sorting, column visibility, interface colours and font-aware layout |
 | `utag_search_window.cpp` | Search window, tabs and keyboard handling |
 | `utag_search_panel.cpp` | Default UI and Columns UI Search panel |
 | `utag_tunein.cpp`, `utag_tunein_api.cpp`, `utag_tunein_browser.cpp` | TuneIn import, API and browsing |
 | `utag_prefs.cpp`, `utag_config.cpp` | Preferences page and saved settings |
-| `utag_ui_util.cpp`, `utag_util.cpp` | Shared dialog, folder, playlist and helper functions |
+| `utag_ui_util.cpp`, `utag_util.cpp` | Shared dialog, folder, playlist and metadata helpers (including country flags and default station albums) |
+| `utag_footuner.cpp` | Optional FooTuner Station Directory synchronization |
 | `utag_common.h`, `utag_ui.h`, `utag_radio.h`, `utag_tunein.h` | Shared headers |
 
 Exact project-generation and build commands depend on the local SDK and build environment.

@@ -505,7 +505,7 @@ namespace
                     entry["name"] = c.name;
                     entry["title"] = c.name;
                     entry["utag source"] = "TuneIn";
-                    entry["album"] = "Stream";
+                    entry["album"] = utag_default_album(c.name);
                     if (!c.guideId.empty())
                         entry["stream_tunein_id"] = c.guideId;
                     if (ti_is_http(c.image))

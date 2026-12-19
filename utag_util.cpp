@@ -655,3 +655,16 @@ int compare_names(const std::string& a, const std::string& b)
 
     return a < b ? -1 : (a > b ? 1 : 0); // fallback: byte order
 }
+
+std::string utag_default_album(const std::string& stationName)
+{
+    if (g_cfg_album_station_name)
+    {
+        const size_t first = stationName.find_first_not_of(" \t\r\n");
+
+        if (first != std::string::npos)
+            return stationName;
+    }
+
+    return "Stream";
+}

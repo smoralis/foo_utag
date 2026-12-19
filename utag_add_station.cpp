@@ -455,7 +455,7 @@ namespace
             }
 
             station["name"] = m_label;
-            station["album"] = "Stream";
+            station["album"] = utag_default_album(m_label);
             station["@"] = m_url;
             if (fromRadioBrowser)
                 station["title"] = m_label;
@@ -463,7 +463,7 @@ namespace
             if (!station.contains("utag source"))
                 station["utag source"] = fromRadioBrowser ? "Radio Browser" : "URL";
             if (!station.contains("album"))
-                station["album"] = "Stream";
+                station["album"] = utag_default_album(m_label);
             const std::string contents = json::array({ station }).dump(4, ' ', false, json::error_handler_t::replace) + "\n";
 
             if (write_unique_utag(m_folder, make_safe_filename_base(m_label),

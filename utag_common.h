@@ -75,8 +75,14 @@ extern cfg_string g_cfg_playlist_web;
 extern cfg_string g_cfg_web_url;
 extern cfg_string g_cfg_web_bookmarks;
 extern cfg_bool g_cfg_web_muted;
+extern cfg_bool g_cfg_web_adblock;        // block requests to hosts on the blacklist in the Web tab
+extern cfg_string g_cfg_web_blocklist;    // extra blocked hosts, one per line (hosts file format)
+extern cfg_string g_cfg_web_invert_hosts; // sites whose colors the Web tab inverts, one host per line
+void utag_web_blocklist_changed();        // the blacklist setting changed (utag_web.cpp)
 extern cfg_string g_cfg_rcast_columns;
 extern cfg_int g_cfg_search_all_services;
+extern cfg_bool g_cfg_album_station_name; // Album tag of new .utag files: the station name instead of "Stream"
+extern cfg_int g_cfg_rcast_max_pages; // result pages an RCAST search follows (0 = all)
 extern cfg_string g_cfg_panel_all_columns;
 extern cfg_string g_cfg_panel_rbb_columns;
 extern cfg_string g_cfg_panel_tunein_columns;
@@ -101,6 +107,9 @@ std::string to_native_windows_path(const std::string& path);
 std::wstring utf8_to_wide(const std::string& text);
 std::string wide_to_utf8(const std::wstring& text);
 std::string basename_from_path(const std::string& path);
+// The Album tag a new .utag file gets: "Stream", or the station's name when the preference
+// for that is on (and the name is not empty).
+std::string utag_default_album(const std::string& stationName);
 std::string lowercase_ascii(std::string value);
 bool is_reserved_key(const std::string& key);
 bool is_standard_tag_key(const std::string& key);

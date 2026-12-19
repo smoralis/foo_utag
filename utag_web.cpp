@@ -12,6 +12,7 @@
 #include <memory>
 #include <sstream>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 // The static WebView2 loader uses the registry and event tracing functions of advapi32.
@@ -56,6 +57,7 @@ namespace
     constexpr int kIdWebSaved = 1910;
     constexpr int kIdWebSavedLabel = 1911;
     constexpr int kIdWebMute = 1912;
+    constexpr int kIdWebInvert = 1913;
 
     // Posted to the tab when a menu item was chosen (the work is not done inside the
     // browser's own event).
@@ -310,6 +312,9 @@ namespace
 
         std::vector<bookmark> bookmarks; // the saved directories
 
+        std::wstring invertScriptId; // the script that inverts the colors of the chosen sites
+
+
         int startAttempts = 0;     // times the browser was asked to start
         int syncTicksLeft = 0;     // visibility / size re-checks still to do
         int navRetries = 0;        // the first page failed to load: times it was tried again
@@ -392,20 +397,23 @@ namespace
         const int gap = px(4, true);
         const int right = client.right - margin;
 
-        // Row 1: navigation, address, Mute, Go.
+        // Row 1: navigation, address, Dark mode, Mute, Go.
         const int row1 = px(4, false);
         const int rowHeight = px(14, false);
 
         const int goWidth = px(58, true);
         const int muteWidth = px(46, true);
+        const int invertWidth = px(66, true);
         const int goLeft = right - goWidth;
         const int muteLeft = goLeft - gap - muteWidth;
+        const int invertLeft = muteLeft - gap - invertWidth;
         const int addressLeft = px(96, true);
 
         place(kIdWebBack, margin, row1, px(22, true), rowHeight);
         place(kIdWebForward, margin + px(24, true), row1, px(22, true), rowHeight);
         place(kIdWebReload, margin + px(48, true), row1, px(36, true), rowHeight);
-        place(kIdWebAddress, addressLeft, row1, muteLeft - gap - addressLeft, rowHeight);
+        place(kIdWebAddress, addressLeft, row1, invertLeft - gap - addressLeft, rowHeight);
+        place(kIdWebInvert, invertLeft, row1, invertWidth, rowHeight);
         place(kIdWebMute, muteLeft, row1, muteWidth, rowHeight);
         place(kIdWebGo, goLeft, row1, goWidth, rowHeight);
 
@@ -1087,11 +1095,452 @@ namespace
         }
     }
 
+    // ---- ad blocking (a hosts blacklist) ---------------------------------------------------
+
+    // Hosts of well-known ad and tracking networks, blocked when "Block ads" is on. Any
+    // sub-domain of a listed host is blocked too. More hosts can be added in the
+    // preferences (one per line, or in the format of a hosts file).
+    const char* const kBuiltInBlockedHosts[] =
+    {
+        "doubleclick.net", "googlesyndication.com", "googleadservices.com", "adservice.google.com",
+        "pagead2.googlesyndication.com", "2mdn.net", "google-analytics.com", "googletagservices.com",
+        "adnxs.com", "adsrvr.org", "advertising.com", "adform.net", "adition.com", "adtech.de",
+        "amazon-adsystem.com", "bidswitch.net", "casalemedia.com", "contextweb.com", "criteo.com",
+        "criteo.net", "districtm.io", "exoclick.com", "gumgum.com", "indexww.com", "juicyads.com",
+        "lijit.com", "media.net", "mgid.com", "moatads.com", "adskeeper.com", "openx.net",
+        "outbrain.com", "popads.net", "popcash.net", "propellerads.com", "pubmatic.com",
+        "quantserve.com", "revcontent.com", "rubiconproject.com", "scorecardresearch.com",
+        "serving-sys.com", "sharethrough.com", "smartadserver.com", "sovrn.com", "taboola.com",
+        "teads.tv", "tribalfusion.com", "yieldmo.com", "zedo.com", "adcolony.com", "adsafeprotected.com",
+        "ads.yahoo.com", "analytics.yahoo.com", "adroll.com", "bluekai.com", "demdex.net",
+        "everesttech.net", "facebook.net.edgekey.net", "hotjar.com", "mathtag.com", "ml314.com",
+        "pippio.com", "rlcdn.com", "simpli.fi", "spotxchange.com", "tapad.com", "turn.com",
+        "undertone.com", "yandexadexchange.net", "an.yandex.ru", "mc.yandex.ru"
+    };
+
+    // Hosts the blacklist has (the built-in ones and the custom ones), rebuilt when the
+    // setting changes.
+    std::unordered_set<std::string> g_blockedHosts;
+    bool g_blockedHostsStale = true;
+
+    // The host names in text: one per line, or "address host host..." as in a hosts file;
+    // "#" starts a comment.
+    void parse_blocked_hosts(const std::string& text, std::unordered_set<std::string>& out)
+    {
+        std::istringstream lines(text);
+        std::string line;
+
+        while (std::getline(lines, line))
+        {
+            const size_t comment = line.find('#');
+            if (comment != std::string::npos)
+                line.resize(comment);
+
+            std::istringstream words(line);
+            std::vector<std::string> tokens;
+            std::string token;
+
+            while (words >> token)
+                tokens.push_back(lower(token));
+
+            if (tokens.empty())
+                continue;
+
+            // A leading address (0.0.0.0, 127.0.0.1, ::1) is not a host.
+            size_t first = 0;
+            const std::string& head = tokens[0];
+
+            if (head.find(':') != std::string::npos ||
+                head.find_first_not_of("0123456789.") == std::string::npos)
+                first = 1;
+
+            for (size_t i = first; i < tokens.size(); ++i)
+            {
+                std::string host = tokens[i];
+
+                while (!host.empty() && host.back() == '.')
+                    host.pop_back();
+
+                if (host.find('.') == std::string::npos || host == "localhost.localdomain")
+                    continue;
+
+                out.insert(host);
+            }
+        }
+    }
+
+    void refresh_blocked_hosts()
+    {
+        if (!g_blockedHostsStale)
+            return;
+
+        g_blockedHosts.clear();
+
+        for (const char* host : kBuiltInBlockedHosts)
+            g_blockedHosts.insert(host);
+
+        const char* custom = g_cfg_web_blocklist.get_ptr();
+        if (custom != nullptr)
+            parse_blocked_hosts(custom, g_blockedHosts);
+
+        g_blockedHostsStale = false;
+    }
+
+    // The host name of an address, lower case; empty when there is none.
+    std::string host_of_url(const std::string& url)
+    {
+        const size_t scheme = url.find("://");
+        if (scheme == std::string::npos)
+            return {};
+
+        size_t begin = scheme + 3;
+        size_t end = url.find_first_of("/?#", begin);
+        if (end == std::string::npos)
+            end = url.size();
+
+        std::string authority = url.substr(begin, end - begin);
+
+        const size_t at = authority.rfind('@');
+        if (at != std::string::npos)
+            authority.erase(0, at + 1);
+
+        if (!authority.empty() && authority[0] == '[') // IPv6 address
+            return {};
+
+        const size_t colon = authority.find(':');
+        if (colon != std::string::npos)
+            authority.resize(colon);
+
+        while (!authority.empty() && authority.back() == '.')
+            authority.pop_back();
+
+        return lower(authority);
+    }
+
+    // True when the host, or a parent domain of it, is blacklisted.
+    bool is_blocked_host(std::string host)
+    {
+        refresh_blocked_hosts();
+
+        while (host.find('.') != std::string::npos)
+        {
+            if (g_blockedHosts.count(host) != 0)
+                return true;
+
+            host.erase(0, host.find('.') + 1);
+        }
+
+        return false;
+    }
+
+    // Blocks the requests the page makes to blacklisted hosts (scripts, images, frames'
+    // contents, XHR...). A page the user opens himself is never blocked.
+    void attach_ad_blocking(const state_ptr& s)
+    {
+        if (FAILED(s->view->AddWebResourceRequestedFilter(L"*", COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL)))
+            return;
+
+        EventRegistrationToken token = {};
+
+        s->view->add_WebResourceRequested(
+            Callback<ICoreWebView2WebResourceRequestedEventHandler>(
+                [s](ICoreWebView2*, ICoreWebView2WebResourceRequestedEventArgs* args) -> HRESULT
+                {
+                    if (!s->alive || !g_cfg_web_adblock || !s->environment)
+                        return S_OK;
+
+                    COREWEBVIEW2_WEB_RESOURCE_CONTEXT context = COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL;
+                    args->get_ResourceContext(&context);
+
+                    if (context == COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT)
+                        return S_OK;
+
+                    ComPtr<ICoreWebView2WebResourceRequest> request;
+                    if (FAILED(args->get_Request(&request)) || !request)
+                        return S_OK;
+
+                    LPWSTR uri = nullptr;
+                    request->get_Uri(&uri);
+
+                    if (!is_blocked_host(host_of_url(take(uri))))
+                        return S_OK;
+
+                    ComPtr<ICoreWebView2WebResourceResponse> response;
+                    if (SUCCEEDED(s->environment->CreateWebResourceResponse(
+                        nullptr, 403, L"Blocked", L"Content-Type: text/plain", &response)) && response)
+                        args->put_Response(response.Get());
+
+                    return S_OK;
+                }).Get(),
+            &token);
+    }
+
+    // ---- dark mode, per site -------------------------------------------------------------------
+
+    // Two steps make a page dark:
+    //  1. The browser is told the user prefers a dark color scheme while a chosen site is
+    //     shown, so a site that has a dark theme of its own switches to it.
+    //  2. A site without one stays light, and gets the make-it-dark trick instead: the whole
+    //     page is inverted and turned back by 180 degrees of hue (so colors stay roughly as
+    //     they were), and the pictures and videos are inverted a second time to look normal.
+    //     The inversion is applied at once (no flash of a white page) and taken off again
+    //     when the loaded page turns out to be dark already.
+    const char* const kInvertCss =
+        "html{filter:invert(1) hue-rotate(180deg)!important;background:#fff!important}"
+        "img,picture,video,canvas,svg image,[style*=background-image]"
+        "{filter:invert(1) hue-rotate(180deg)!important}";
+
+    // The JavaScript the page runs: utagAdd() puts the inverting style in, utagDecide() takes
+    // it out when the page is dark by itself (its background, or its declared color scheme).
+    std::string dark_js()
+    {
+        return std::string("var css='") + kInvertCss + "';" + R"JS(
+function utagAdd(){
+  if(document.getElementById('utag-invert'))return true;
+  var par=document.head||document.documentElement;if(!par)return false;
+  var st=document.createElement('style');st.id='utag-invert';st.textContent=css;
+  par.appendChild(st);return true;
+}
+function utagBg(el){
+  if(!el)return null;
+  var m=getComputedStyle(el).backgroundColor.match(/rgba?\(([^)]+)\)/);if(!m)return null;
+  var p=m[1].split(/[ ,\/]+/).filter(Boolean).map(parseFloat);
+  var a=p.length>3?p[3]:1;if(!(a>0.5))return null;
+  return(0.299*p[0]+0.587*p[1]+0.114*p[2])/255;
+}
+function utagLum(){
+  var l=utagBg(document.body);if(l===null)l=utagBg(document.documentElement);
+  if(l!==null)return l;
+  var cs=getComputedStyle(document.documentElement).colorScheme||'';
+  return cs.indexOf('dark')>=0?0:1;
+}
+function utagDecide(){
+  if(utagLum()<0.45){var st=document.getElementById('utag-invert');if(st)st.remove();}
+}
+)JS";
+    }
+
+    // The host a page is on, as kept in the list of dark sites (no "www.").
+    std::string site_key(const std::string& url)
+    {
+        if (!is_http_url(url))
+            return {};
+
+        std::string host = host_of_url(url);
+
+        if (host.rfind("www.", 0) == 0)
+            host.erase(0, 4);
+
+        return host;
+    }
+
+    std::vector<std::string> inverted_sites()
+    {
+        std::vector<std::string> sites;
+        std::istringstream lines(g_cfg_web_invert_hosts.get_ptr() != nullptr ? g_cfg_web_invert_hosts.get_ptr() : "");
+        std::string line;
+
+        while (std::getline(lines, line))
+        {
+            line = lower(trimmed(line.c_str()));
+
+            if (!line.empty() && line.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789.-") == std::string::npos)
+                sites.push_back(line);
+        }
+
+        return sites;
+    }
+
+    bool site_matches(const std::string& host, const std::string& entry)
+    {
+        return host == entry ||
+            (host.size() > entry.size() && host.compare(host.size() - entry.size(), entry.size(), entry) == 0 &&
+                host[host.size() - entry.size() - 1] == '.');
+    }
+
+    bool site_is_inverted(const std::string& host)
+    {
+        for (const std::string& entry : inverted_sites())
+        {
+            if (site_matches(host, entry))
+                return true;
+        }
+
+        return false;
+    }
+
+    void save_inverted_sites(const std::vector<std::string>& sites)
+    {
+        std::string text;
+
+        for (const std::string& site : sites)
+            text += site + "\n";
+
+        g_cfg_web_invert_hosts.set_string(text.c_str());
+    }
+
+    // Step 1: the browser's preferred color scheme is dark while a chosen site is shown, and
+    // follows the system otherwise.
+    void apply_color_scheme(const state_ptr& s, bool dark)
+    {
+        ComPtr<ICoreWebView2_13> view13;
+        if (!s->view || FAILED(s->view.As(&view13)) || !view13)
+            return;
+
+        ComPtr<ICoreWebView2Profile> profile;
+        if (SUCCEEDED(view13->get_Profile(&profile)) && profile)
+        {
+            profile->put_PreferredColorScheme(dark
+                ? COREWEBVIEW2_PREFERRED_COLOR_SCHEME_DARK
+                : COREWEBVIEW2_PREFERRED_COLOR_SCHEME_AUTO);
+        }
+    }
+
+    // The script every page starts with (step 2): when the page's site is on the list it adds
+    // the inverting style at once and, after the page loaded, takes it off again if the page
+    // is dark already. Registered again whenever the list changes.
+    std::wstring invert_script()
+    {
+        std::string list;
+
+        for (const std::string& site : inverted_sites())
+            list += (list.empty() ? "'" : ",'") + site + "'";
+
+        const std::string script =
+            "(function(){"
+            "try{if(window.top!==window)return;}catch(e){}"
+            "var p=location.protocol;if(p!=='http:'&&p!=='https:')return;"
+            "var h=location.hostname.toLowerCase().replace(/^www\\./,'');"
+            "var list=[" + list + "];var on=false;"
+            "for(var i=0;i<list.length;i++){var x=list[i];if(h===x||h.endsWith('.'+x)){on=true;break;}}"
+            "if(!on)return;" +
+            dark_js() +
+            "if(!utagAdd()){var mo=new MutationObserver(function(){if(utagAdd())mo.disconnect();});"
+            "mo.observe(document,{childList:true,subtree:true});}"
+            "if(document.readyState==='complete')setTimeout(utagDecide,400);"
+            "else window.addEventListener('load',function(){setTimeout(utagDecide,400);});"
+            "})();";
+
+        return utf8_to_wide(script);
+    }
+
+    // (Re)registers the script for the pages that load from now on; `then` runs when that
+    // is done (the first page waits for it, so it does not flash light).
+    void register_invert_script(const state_ptr& s, std::function<void()> then = {})
+    {
+        if (!s->view)
+        {
+            if (then)
+                then();
+            return;
+        }
+
+        if (!s->invertScriptId.empty())
+        {
+            s->view->RemoveScriptToExecuteOnDocumentCreated(s->invertScriptId.c_str());
+            s->invertScriptId.clear();
+        }
+
+        const HRESULT hr = s->view->AddScriptToExecuteOnDocumentCreated(
+            invert_script().c_str(),
+            Callback<ICoreWebView2AddScriptToExecuteOnDocumentCreatedCompletedHandler>(
+                [s, then](HRESULT, LPCWSTR id) -> HRESULT
+                {
+                    if (id != nullptr)
+                        s->invertScriptId = id;
+
+                    if (then)
+                        then();
+                    return S_OK;
+                }).Get());
+
+        if (FAILED(hr) && then)
+            then();
+    }
+
+    // Turns dark mode on or off in the page that is shown now.
+    void apply_invert_now(const state_ptr& s, bool on)
+    {
+        if (!s->view)
+            return;
+
+        apply_color_scheme(s, on);
+
+        const std::string script = on
+            ? "(function(){" + dark_js() + "utagAdd();setTimeout(utagDecide,450);})();"
+            : std::string("(function(){var st=document.getElementById('utag-invert');if(st)st.remove();})();");
+
+        s->view->ExecuteScript(utf8_to_wide(script).c_str(), nullptr);
+    }
+
+    // The checkbox shows whether the site of the page that is shown is in dark mode.
+    void update_invert_checkbox(const state_ptr& s)
+    {
+        if (!IsWindow(s->dlg))
+            return;
+
+        const std::string site = site_key(s->pageUri);
+
+        EnableWindow(GetDlgItem(s->dlg, kIdWebInvert), site.empty() ? FALSE : TRUE);
+        CheckDlgButton(s->dlg, kIdWebInvert, !site.empty() && site_is_inverted(site) ? BST_CHECKED : BST_UNCHECKED);
+    }
+
+    // The Dark mode checkbox: the site of the page is added to the list or taken off it.
+    void toggle_invert(const state_ptr& s)
+    {
+        const std::string site = site_key(s->pageUri);
+
+        if (site.empty())
+        {
+            update_invert_checkbox(s);
+            return;
+        }
+
+        const bool on = IsDlgButtonChecked(s->dlg, kIdWebInvert) == BST_CHECKED;
+
+        std::vector<std::string> sites;
+
+        // Taken off, also an entry of a parent domain that covers this page.
+        for (const std::string& entry : inverted_sites())
+        {
+            if (!site_matches(site, entry))
+                sites.push_back(entry);
+        }
+
+        if (on)
+            sites.push_back(site);
+
+        save_inverted_sites(sites);
+        register_invert_script(s);
+        apply_invert_now(s, on);
+    }
+
     // ---- starting the browser ---------------------------------------------------------------
 
     void attach_view(const state_ptr& s)
     {
         EventRegistrationToken token = {};
+
+        attach_ad_blocking(s);
+
+        // A chosen site is opened with the dark color scheme preferred (step 1 of dark mode).
+        s->view->add_NavigationStarting(
+            Callback<ICoreWebView2NavigationStartingEventHandler>(
+                [s](ICoreWebView2*, ICoreWebView2NavigationStartingEventArgs* args) -> HRESULT
+                {
+                    if (!s->alive)
+                        return S_OK;
+
+                    LPWSTR uri = nullptr;
+                    if (SUCCEEDED(args->get_Uri(&uri)))
+                    {
+                        const std::string site = site_key(take(uri));
+                        apply_color_scheme(s, !site.empty() && site_is_inverted(site));
+                    }
+
+                    return S_OK;
+                }).Get(),
+            &token);
 
         s->view->add_SourceChanged(
             Callback<ICoreWebView2SourceChangedEventHandler>(
@@ -1113,6 +1562,7 @@ namespace
 
                     update_buttons(s);
                     select_matching_bookmark(s);
+                    update_invert_checkbox(s);
                     return S_OK;
                 }).Get(),
             &token);
@@ -1366,7 +1816,14 @@ namespace
                             apply_mute(s);
 
                             set_status(s, "Right-click a link or a playing station to create a utag.");
-                            navigate(s, g_cfg_web_url.get_ptr());
+
+                            // The first page waits until the script that inverts the colors
+                            // of the chosen sites is registered.
+                            register_invert_script(s, [s]()
+                            {
+                                if (s->alive && IsWindow(s->dlg))
+                                    navigate(s, g_cfg_web_url.get_ptr());
+                            });
 
                             // The tab may be shown or sized after this (the panel of a layout
                             // that is still starting): check for a while.
@@ -1463,6 +1920,10 @@ namespace
             case kIdWebMute:
                 g_cfg_web_muted = IsDlgButtonChecked(dlg, kIdWebMute) == BST_CHECKED;
                 apply_mute(s);
+                return TRUE;
+
+            case kIdWebInvert:
+                toggle_invert(s);
                 return TRUE;
 
             case kIdWebRemove:
@@ -1574,7 +2035,8 @@ namespace
         t.item(kButton, BS_PUSHBUTTON | WS_TABSTOP, 8, 4, 22, 14, kIdWebBack, L"\u25C0");
         t.item(kButton, BS_PUSHBUTTON | WS_TABSTOP, 32, 4, 22, 14, kIdWebForward, L"\u25B6");
         t.item(kButton, BS_PUSHBUTTON | WS_TABSTOP, 56, 4, 36, 14, kIdWebReload, L"Reload");
-        t.item(kEdit, ES_AUTOHSCROLL | WS_BORDER | WS_TABSTOP, 96, 4, 304, 14, kIdWebAddress, L"");
+        t.item(kEdit, ES_AUTOHSCROLL | WS_BORDER | WS_TABSTOP, 96, 4, 234, 14, kIdWebAddress, L"");
+        t.item(kButton, BS_AUTOCHECKBOX | WS_TABSTOP, 334, 4, 66, 14, kIdWebInvert, L"Dark mode");
         t.item(kButton, BS_AUTOCHECKBOX | WS_TABSTOP, 404, 4, 46, 14, kIdWebMute, L"Mute");
         t.item(kButton, BS_PUSHBUTTON | WS_TABSTOP, 454, 4, 58, 14, kIdWebGo, L"Go");
 
@@ -1624,4 +2086,10 @@ namespace
 HWND utag_create_web_pane(HWND parent)
 {
     return create_web_pane(parent);
+}
+
+// The blacklist setting changed (Preferences): the Web tab builds its host list again.
+void utag_web_blocklist_changed()
+{
+    g_blockedHostsStale = true;
 }

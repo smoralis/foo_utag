@@ -27,7 +27,10 @@
 
 #include <commctrl.h>
 #include <uxtheme.h>
+#include <algorithm>
+#include <cwchar>
 #include <memory>
+#include <vector>
 #include <string>
 
 #if defined(__has_include) && !defined(UTAG_NO_CUI_SDK)
@@ -699,4 +702,389 @@ inline void utag_theme_listview_attach(HWND dlg, HWND list, const utag_theme& th
     }
 
     InvalidateRect(list, nullptr, TRUE);
+}
+
+
+// -----------------------------------------------------------------------------
+// Fitting a pane to the user interface's font
+//
+// The panes are laid out in dialog units of an 8 pt Segoe UI, but the user interface's
+// font can be much larger (Lists font 14 pt, or a high DPI scale), and then single
+// lines of text no longer fit the boxes that were sized for the small font: the text
+// of the search box, the buttons and the status line is cut off.
+//
+// utag_theme_fit_pane_to_font runs after the font was given to the pane. It makes each
+// text control tall (and each button, check box and label wide) enough for its text in
+// the font in use, rearranges the rows above and below the result list to match
+// (the gaps between rows stay as designed) and lets the list take the difference,
+// so everything stays inside the pane. Controls only grow, never shrink.
+// -----------------------------------------------------------------------------
+
+namespace utag_theme_detail
+{
+    enum class fit_kind { none, edit, combo, push, check, label };
+
+    struct fit_item
+    {
+        HWND hwnd = nullptr;
+        fit_kind kind = fit_kind::none;
+        RECT rect = {};        // original, in the pane's client pixels
+        int height = 0;        // new height
+        int width = 0;         // new width
+        int newLeft = 0;
+        int newTop = 0;
+        bool rowLimitable = false; // an edit/combo that may give up width
+    };
+
+    inline fit_kind fit_kind_of(HWND child)
+    {
+        wchar_t cls[32] = {};
+        GetClassNameW(child, cls, _countof(cls));
+
+        const LONG_PTR style = GetWindowLongPtrW(child, GWL_STYLE);
+
+        if (_wcsicmp(cls, L"Edit") == 0)
+            return (style & ES_MULTILINE) != 0 ? fit_kind::none : fit_kind::edit;
+
+        if (_wcsicmp(cls, L"ComboBox") == 0)
+            return fit_kind::combo;
+
+        if (_wcsicmp(cls, L"Button") == 0)
+        {
+            switch (style & BS_TYPEMASK)
+            {
+            case BS_PUSHBUTTON:
+            case BS_DEFPUSHBUTTON:
+                return fit_kind::push;
+            case BS_CHECKBOX:
+            case BS_AUTOCHECKBOX:
+            case BS_RADIOBUTTON:
+            case BS_AUTORADIOBUTTON:
+            case BS_3STATE:
+            case BS_AUTO3STATE:
+                return fit_kind::check;
+            default:
+                return fit_kind::none; // group boxes, owner-drawn
+            }
+        }
+
+        if (_wcsicmp(cls, L"Static") == 0)
+        {
+            const LONG_PTR type = style & SS_TYPEMASK;
+            return (type == SS_LEFT || type == SS_CENTER || type == SS_RIGHT || type == SS_LEFTNOWORDWRAP)
+                ? fit_kind::label : fit_kind::none;
+        }
+
+        return fit_kind::none;
+    }
+
+    // Height in pixels of one line of the template's font (8 pt Segoe UI).
+    inline int reference_line_height(HDC dc)
+    {
+        LOGFONTW lf = {};
+        lf.lfHeight = -MulDiv(8, GetDeviceCaps(dc, LOGPIXELSY), 72);
+        lf.lfWeight = FW_NORMAL;
+        lf.lfCharSet = DEFAULT_CHARSET;
+        wcscpy_s(lf.lfFaceName, L"Segoe UI");
+
+        const HFONT font = CreateFontIndirectW(&lf);
+        if (font == nullptr)
+            return 0;
+
+        const HGDIOBJ old = SelectObject(dc, font);
+        TEXTMETRICW tm = {};
+        GetTextMetricsW(dc, &tm);
+        SelectObject(dc, old);
+        DeleteObject(font);
+
+        return tm.tmHeight;
+    }
+}
+
+inline void utag_theme_fit_pane_to_font(HWND dlg, int listId)
+{
+    using namespace utag_theme_detail;
+
+    const HWND list = dlg != nullptr ? GetDlgItem(dlg, listId) : nullptr;
+    const HFONT font = dlg != nullptr ? reinterpret_cast<HFONT>(SendMessageW(dlg, WM_GETFONT, 0, 0)) : nullptr;
+
+    if (list == nullptr || font == nullptr)
+        return;
+
+    const HDC dc = GetDC(dlg);
+    if (dc == nullptr)
+        return;
+
+    const HGDIOBJ oldFont = SelectObject(dc, font);
+
+    TEXTMETRICW tm = {};
+    GetTextMetricsW(dc, &tm);
+
+    const int refLine = (std::max)(reference_line_height(dc), 1);
+    const int checkGlyph = GetSystemMetrics(SM_CXMENUCHECK) + 10;
+
+    RECT client = {};
+    GetClientRect(dlg, &client);
+
+    const auto rect_of = [&](HWND child)
+    {
+        RECT r = {};
+        GetWindowRect(child, &r);
+        MapWindowPoints(nullptr, dlg, reinterpret_cast<POINT*>(&r), 2);
+        return r;
+    };
+
+    const auto text_width = [&](HWND child)
+    {
+        wchar_t text[256] = {};
+        GetWindowTextW(child, text, _countof(text));
+
+        SIZE extent = {};
+        GetTextExtentPoint32W(dc, text, static_cast<int>(wcslen(text)), &extent);
+        return static_cast<int>(extent.cx);
+    };
+
+    const RECT listRect = rect_of(list);
+
+    std::vector<fit_item> top, bottom;
+
+    for (HWND child = GetWindow(dlg, GW_CHILD); child != nullptr; child = GetWindow(child, GW_HWNDNEXT))
+    {
+        if (child == list)
+            continue;
+
+        fit_item item;
+        item.hwnd = child;
+        item.kind = fit_kind_of(child);
+        item.rect = rect_of(child);
+
+        if (item.kind == fit_kind::none)
+            continue;
+
+        const int origHeight = item.rect.bottom - item.rect.top;
+        const int origWidth = item.rect.right - item.rect.left;
+
+        int needHeight = origHeight;
+        int needWidth = origWidth;
+
+        switch (item.kind)
+        {
+        case fit_kind::edit:
+        case fit_kind::combo:
+            needHeight = tm.tmHeight + 8;
+            item.rowLimitable = true;
+            break;
+
+        case fit_kind::push:
+            needHeight = tm.tmHeight + 10;
+            needWidth = text_width(child) + tm.tmAveCharWidth * 3 + 6;
+            break;
+
+        case fit_kind::check:
+            needHeight = tm.tmHeight + 2;
+            needWidth = text_width(child) + checkGlyph;
+            break;
+
+        case fit_kind::label:
+        {
+            const int lines = (std::max)(1, (origHeight + refLine / 2) / refLine);
+            needHeight = lines * tm.tmHeight + 2;
+
+            // Short single-line labels are widened to their text; long, wrapping or
+            // still empty ones (title, status) keep the width they were given.
+            if (lines == 1 && GetWindowTextLengthW(child) > 0 && origWidth < client.right / 2)
+                needWidth = text_width(child) + 4;
+            break;
+        }
+
+        default:
+            break;
+        }
+
+        item.height = (std::max)(origHeight, needHeight);
+        item.width = (std::max)(origWidth, needWidth);
+
+        if (item.rect.top < listRect.top)
+            top.push_back(item);
+        else if (item.rect.top >= listRect.bottom)
+            bottom.push_back(item);
+    }
+
+    // Rows: controls that overlap vertically.
+    struct fit_row
+    {
+        std::vector<fit_item*> items;
+        int origTop = 0, origBottom = 0, origRight = 0;
+        int newTop = 0, newHeight = 0;
+    };
+
+    const auto make_rows = [](std::vector<fit_item>& group)
+    {
+        std::vector<fit_item*> order;
+        for (fit_item& item : group)
+            order.push_back(&item);
+
+        std::sort(order.begin(), order.end(), [](const fit_item* a, const fit_item* b)
+        {
+            return a->rect.top != b->rect.top ? a->rect.top < b->rect.top : a->rect.left < b->rect.left;
+        });
+
+        std::vector<fit_row> rows;
+
+        for (fit_item* item : order)
+        {
+            if (rows.empty() || item->rect.top >= rows.back().origBottom)
+            {
+                fit_row row;
+                row.origTop = item->rect.top;
+                row.origBottom = item->rect.bottom;
+                rows.push_back(row);
+            }
+
+            fit_row& row = rows.back();
+            row.items.push_back(item);
+            row.origBottom = (std::max)(row.origBottom, static_cast<int>(item->rect.bottom));
+            row.origRight = (std::max)(row.origRight, static_cast<int>(item->rect.right));
+        }
+
+        for (fit_row& row : rows)
+        {
+            row.newHeight = row.origBottom - row.origTop;
+
+            for (const fit_item* item : row.items)
+                row.newHeight = (std::max)(row.newHeight, item->height);
+        }
+
+        return rows;
+    };
+
+    std::vector<fit_row> topRows = make_rows(top);
+    std::vector<fit_row> bottomRows = make_rows(bottom);
+
+    // Vertical positions: the rows above the list stack downward, those below it stack
+    // upward from the pane's bottom edge; the gaps between rows stay as they were.
+    for (size_t i = 0; i < topRows.size(); ++i)
+    {
+        topRows[i].newTop = i == 0 ? topRows[i].origTop
+            : topRows[i - 1].newTop + topRows[i - 1].newHeight + (topRows[i].origTop - topRows[i - 1].origBottom);
+    }
+
+    std::vector<int> bottomNewBottom(bottomRows.size());
+    for (size_t k = bottomRows.size(); k-- > 0;)
+    {
+        const int newBottom = k + 1 == bottomRows.size() ? bottomRows[k].origBottom
+            : bottomRows[k + 1].newTop - (bottomRows[k + 1].origTop - bottomRows[k].origBottom);
+
+        bottomRows[k].newTop = newBottom - bottomRows[k].newHeight;
+        bottomNewBottom[k] = newBottom;
+    }
+
+    // Horizontal: each box takes the width its text needs, the boxes after it move over,
+    // and a row that grew past its old right edge takes the excess from its widest edit.
+    const auto place_row = [&](fit_row& row)
+    {
+        std::sort(row.items.begin(), row.items.end(),
+            [](const fit_item* a, const fit_item* b) { return a->rect.left < b->rect.left; });
+
+        int previousNewRight = 0;
+        int previousOrigRight = 0;
+
+        for (size_t i = 0; i < row.items.size(); ++i)
+        {
+            fit_item* item = row.items[i];
+
+            item->newLeft = i == 0 ? item->rect.left
+                : previousNewRight + (item->rect.left - previousOrigRight);
+
+            previousNewRight = item->newLeft + item->width;
+            previousOrigRight = item->rect.right;
+        }
+
+        const int excess = previousNewRight - row.origRight;
+
+        if (excess > 0)
+        {
+            size_t widest = row.items.size();
+
+            for (size_t i = 0; i < row.items.size(); ++i)
+            {
+                const fit_item* item = row.items[i];
+
+                if (item->rowLimitable && item->width > excess + tm.tmAveCharWidth * 6 &&
+                    (widest == row.items.size() || item->width > row.items[widest]->width))
+                    widest = i;
+            }
+
+            if (widest != row.items.size())
+            {
+                row.items[widest]->width -= excess;
+
+                for (size_t i = widest + 1; i < row.items.size(); ++i)
+                    row.items[i]->newLeft -= excess;
+            }
+        }
+    };
+
+    for (fit_row& row : topRows)
+        place_row(row);
+    for (fit_row& row : bottomRows)
+        place_row(row);
+
+    const auto apply_row = [&](const fit_row& row)
+    {
+        for (const fit_item* item : row.items)
+        {
+            const int top = row.newTop + (row.newHeight - item->height) / 2;
+
+            if (item->kind == fit_kind::combo)
+            {
+                // The window height of a drop-down box also sets how tall its list drops.
+                SendMessageW(item->hwnd, CB_SETITEMHEIGHT, static_cast<WPARAM>(-1),
+                    (std::max)(item->height - 6, 8));
+                SetWindowPos(item->hwnd, nullptr, item->newLeft, top, item->width,
+                    item->height + tm.tmHeight * 10, SWP_NOZORDER | SWP_NOACTIVATE);
+            }
+            else
+            {
+                SetWindowPos(item->hwnd, nullptr, item->newLeft, top, item->width, item->height,
+                    SWP_NOZORDER | SWP_NOACTIVATE);
+            }
+        }
+    };
+
+    for (const fit_row& row : topRows)
+        apply_row(row);
+    for (const fit_row& row : bottomRows)
+        apply_row(row);
+
+    // The list takes what is left between the rows.
+    int listTop = listRect.top;
+    int listBottom = listRect.bottom;
+
+    if (!topRows.empty())
+        listTop = topRows.back().newTop + topRows.back().newHeight + (listRect.top - topRows.back().origBottom);
+
+    if (!bottomRows.empty())
+        listBottom = bottomRows.front().newTop - (bottomRows.front().origTop - listRect.bottom);
+
+    if (listBottom - listTop < 60)
+        listBottom = listTop + 60;
+
+    SetWindowPos(list, nullptr, listRect.left, listTop, listRect.right - listRect.left,
+        listBottom - listTop, SWP_NOZORDER | SWP_NOACTIVATE);
+
+    SelectObject(dc, oldFont);
+    ReleaseDC(dlg, dc);
+    InvalidateRect(dlg, nullptr, TRUE);
+}
+
+// The height the tab strip needs for its tabs in the font it has now (at least `current`).
+inline int utag_theme_tab_strip_height(HWND tab, int current)
+{
+    RECT item = {};
+
+    if (tab == nullptr || TabCtrl_GetItemCount(tab) <= 0 || !TabCtrl_GetItemRect(tab, 0, &item))
+        return current;
+
+    return (std::max)(current, static_cast<int>(item.bottom) + 4);
 }

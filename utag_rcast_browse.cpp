@@ -507,16 +507,20 @@ namespace
                 try { const size_t linkedPage = std::min<size_t>(5000, std::stoul((*i)[1].str())); if (linkedPage > pageCount) pageCount = linkedPage; } catch (...) {}
             }
             if (detectedPageCount) *detectedPageCount = pageCount;
-            // RCAST paginates its HTML results. For a search, follow every
-            // result page automatically so the user searches the complete
-            // server-side match set without manual Previous/Next controls.
+            // RCAST paginates its HTML results. For a search, follow the result pages
+            // automatically, up to the number set in the preferences (0 = all of them),
+            // without manual Previous/Next controls.
             // Browse-all intentionally remains a quick first-page view.
             if (!query.empty() && requestedPage == 1) {
+                const int configuredPages = static_cast<int>(g_cfg_rcast_max_pages);
+                const size_t lastPage = configuredPages > 0
+                    ? std::min<size_t>(pageCount, static_cast<size_t>(configuredPages)) : pageCount;
                 std::set<std::string> seen;
                 for (const auto& station : items) seen.insert(station.url);
-                for (size_t page = 2; page <= pageCount; ++page) {
+                for (size_t page = 2; page <= lastPage; ++page) {
                     abort.check();
-                    note("Searching RCAST results page " + std::to_string(page) + " of " + std::to_string(pageCount) + "...");
+                    note("Searching RCAST results page " + std::to_string(page) + " of " + std::to_string(lastPage) +
+                        (lastPage < pageCount ? " (limit set in preferences)..." : "..."));
                     std::string html, pageError;
                     if (!fetch_url(make_url(page), abort, html, pageError)) {
                         // Retain already retrieved results if a later page fails.

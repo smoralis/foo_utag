@@ -319,3 +319,32 @@ static const GUID g_guid_cfg_footuner_sync =
 { 0x4f1b8c73, 0x92d0, 0x4a6e, { 0xb5, 0xe7, 0x0c, 0x38, 0xd1, 0xa9, 0x4f, 0x26 } };
 
 cfg_bool g_cfg_footuner_sync(g_guid_cfg_footuner_sync, false);
+
+// How many result pages of the RCAST directory a search follows (RCAST shows 60 stations
+// per page). 0 = every page. {7B3E91D4-5C28-4F6A-A0D7-2E94C18B6F53}
+static const GUID g_guid_cfg_rcast_max_pages =
+{ 0x7b3e91d4, 0x5c28, 0x4f6a, { 0xa0, 0xd7, 0x2e, 0x94, 0xc1, 0x8b, 0x6f, 0x53 } };
+
+cfg_int g_cfg_rcast_max_pages(g_guid_cfg_rcast_max_pages, 5);
+
+// The Album tag of newly created .utag files is the station's name instead of "Stream".
+// {2D8A5C17-6E93-4B40-9F1A-B7C3E0584D26}
+static const GUID g_guid_cfg_album_station_name =
+{ 0x2d8a5c17, 0x6e93, 0x4b40, { 0x9f, 0x1a, 0xb7, 0xc3, 0xe0, 0x58, 0x4d, 0x26 } };
+
+cfg_bool g_cfg_album_station_name(g_guid_cfg_album_station_name, false);
+
+// The Web tab: the ad blocking hosts blacklist and the sites whose colors are inverted.
+// {A41F6D08-3B72-4E95-8C1D-5F0E27B9A364}
+static const GUID g_guid_cfg_web_adblock =
+{ 0xa41f6d08, 0x3b72, 0x4e95, { 0x8c, 0x1d, 0x5f, 0x0e, 0x27, 0xb9, 0xa3, 0x64 } };
+// {6C09E2B5-D718-4A3F-B6E4-91A8D05C7F12}
+static const GUID g_guid_cfg_web_blocklist =
+{ 0x6c09e2b5, 0xd718, 0x4a3f, { 0xb6, 0xe4, 0x91, 0xa8, 0xd0, 0x5c, 0x7f, 0x12 } };
+// {E83B5A71-0F46-4D2C-9A07-C2D61B48E5F9}
+static const GUID g_guid_cfg_web_invert_hosts =
+{ 0xe83b5a71, 0x0f46, 0x4d2c, { 0x9a, 0x07, 0xc2, 0xd6, 0x1b, 0x48, 0xe5, 0xf9 } };
+
+cfg_bool g_cfg_web_adblock(g_guid_cfg_web_adblock, true);
+cfg_string g_cfg_web_blocklist(g_guid_cfg_web_blocklist, "");
+cfg_string g_cfg_web_invert_hosts(g_guid_cfg_web_invert_hosts, "");

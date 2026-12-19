@@ -20,8 +20,8 @@
 //
 // Each tab is a child dialog (a "pane", created by a factory in the file that
 // implements it) and is created the first time its tab is opened, so nothing is
-// downloaded until you ask for it. The window itself only owns the tab strip, the
-// Close button and the keyboard: Enter and Esc are handed to the visible pane.
+// downloaded until you ask for it. The window itself only owns the tab strip and the
+// keyboard: Enter and Esc are handed to the visible pane (Esc, or the title bar X, closes it).
 //
 // The window can be resized. The panes are dialogs laid out for a fixed size, so
 // each one is re-laid out generically: lists grow with the window, edit boxes and
@@ -32,18 +32,14 @@
 namespace
 {
     constexpr int kIdSearchTabs = 1701;
-    constexpr int kIdSearchClose = 1702;
 
-    // Layout, in dialog units: 8 margin, 14 tab strip, then the pane, then Close.
+    // Layout, in dialog units: 8 margin, 14 tab strip, then the pane (there is no Close button).
     constexpr int kMargin = 8;
     constexpr int kTabTop = 6;
     constexpr int kTabHeight = 14;
     constexpr int kPaneTop = 22;
-    constexpr int kCloseTop = kPaneTop + kUtagPaneHeight + 6;
-    constexpr int kCloseWidth = 50;
-    constexpr int kCloseHeight = 14;
     constexpr int kWindowWidth = kMargin + kUtagPaneWidth + kMargin;
-    constexpr int kWindowHeight = kCloseTop + kCloseHeight + 8;
+    constexpr int kWindowHeight = kPaneTop + kUtagPaneHeight + kMargin;
 
     enum pane_index
     {
@@ -107,9 +103,6 @@ namespace
         int tabTop = 0;
         int tabHeight = 0;
         int paneTop = 0;
-        int closeWidth = 0;
-        int closeHeight = 0;
-        int closeBottomGap = 0; // from the Close button's bottom to the window's bottom
         int paneBottomGap = 0;  // from the pane area's bottom to the window's bottom
         SIZE minimum = {};      // smallest window size (the size it opens at)
 
@@ -253,16 +246,6 @@ namespace
         state.paneArea.right = (std::max)(width - state.marginX, state.marginX + 1);
         state.paneArea.bottom = (std::max)(height - state.paneBottomGap, state.paneTop + 1);
 
-        const HWND close = GetDlgItem(dlg, kIdSearchClose);
-        if (close != nullptr)
-        {
-            SetWindowPos(close, nullptr,
-                width - state.marginX - state.closeWidth,
-                height - state.closeBottomGap - state.closeHeight,
-                state.closeWidth, state.closeHeight,
-                SWP_NOZORDER | SWP_NOACTIVATE);
-        }
-
         // Only the pane that is showing is placed now; the others are placed when shown.
         if (state.current >= 0)
             place_pane(state, state.current);
@@ -304,6 +287,35 @@ namespace
             item.mask = TCIF_TEXT;
             item.pszText = const_cast<wchar_t*>(kPanes[i].title);
             SendMessageW(state.tab, TCM_INSERTITEMW, i, reinterpret_cast<LPARAM>(&item));
+        }
+
+        // The tab strip must be tall enough for the tab names in the user interface's font
+        // (a large font or a high DPI scale): the window grows by what it needs.
+        utag_theme_apply_font(state.tab, utag_get_theme());
+
+        {
+            RECT tab = {};
+            GetWindowRect(state.tab, &tab);
+            MapWindowPoints(nullptr, dlg, reinterpret_cast<POINT*>(&tab), 2);
+
+            const int current = tab.bottom - tab.top;
+            const int needed = utag_theme_tab_strip_height(state.tab, current);
+
+            if (needed > current)
+            {
+                const int extra = needed - current;
+
+                SetWindowPos(state.tab, nullptr, tab.left, tab.top, tab.right - tab.left, needed,
+                    SWP_NOZORDER | SWP_NOACTIVATE);
+
+                state.paneArea.top += extra;
+                state.paneArea.bottom += extra;
+
+                RECT window = {};
+                GetWindowRect(dlg, &window);
+                SetWindowPos(dlg, nullptr, 0, 0, window.right - window.left, window.bottom - window.top + extra,
+                    SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+            }
         }
 
         // First in tab order.
@@ -441,17 +453,10 @@ namespace
                 GetWindowRect(state->tab, &tab);
                 MapWindowPoints(nullptr, dlg, reinterpret_cast<POINT*>(&tab), 2);
 
-                RECT close = {};
-                GetWindowRect(GetDlgItem(dlg, kIdSearchClose), &close);
-                MapWindowPoints(nullptr, dlg, reinterpret_cast<POINT*>(&close), 2);
-
                 state->marginX = state->paneArea.left;
                 state->tabTop = tab.top;
                 state->tabHeight = tab.bottom - tab.top;
                 state->paneTop = state->paneArea.top;
-                state->closeWidth = close.right - close.left;
-                state->closeHeight = close.bottom - close.top;
-                state->closeBottomGap = client.bottom - close.bottom;
                 state->paneBottomGap = client.bottom - state->paneArea.bottom;
 
                 RECT window = {};
@@ -462,7 +467,7 @@ namespace
                 restore_window_size(dlg, *state);
             }
 
-            // The hooks first, while only the tab strip and Close exist: each pane
+            // The hooks first, while only the tab strip exists: each pane
             // adds the hooks to its own controls.
             state->darkHooks.AddDialogWithControls(dlg);
             utag_theme_apply_font_to_dialog(dlg, utag_get_theme()); // the UI's font
@@ -491,12 +496,6 @@ namespace
                 else if (id == IDCANCEL)
                     DestroyWindow(dlg);
 
-                return TRUE;
-            }
-
-            if (id == kIdSearchClose)
-            {
-                DestroyWindow(dlg);
                 return TRUE;
             }
 
@@ -683,9 +682,6 @@ void utag_open_search(HWND owner)
     // (and passed on to the visible pane). It has no size and is never shown.
     t.item(kButton, BS_DEFPUSHBUTTON, 0, 0, 0, 0, IDOK, L"");
 
-    t.item(kButton, BS_PUSHBUTTON | WS_TABSTOP,
-        kWindowWidth - kMargin - kCloseWidth, kCloseTop, kCloseWidth, kCloseHeight,
-        kIdSearchClose, L"Close");
 
     auto* state = new search_state;
     const HWND dlg = CreateDialogIndirectParamW(

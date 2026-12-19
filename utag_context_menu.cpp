@@ -349,7 +349,11 @@ private:
             if (!station.contains("utag source"))
                 station["utag source"] = fromRadioBrowser ? "Radio Browser" : "Playlist";
             if (!station.contains("album"))
-                station["album"] = "Stream";
+            {
+                const std::string stationName = station.contains("name") && station["name"].is_string()
+                    ? station["name"].get<std::string>() : item.filenameLabel;
+                station["album"] = utag_default_album(stationName);
+            }
         }
         if (item.duration > 0.0 && !station.contains("duration"))
             station["duration"] = std::floor(item.duration * 1000.0 + 0.5) / 1000.0; // ms precision

@@ -262,6 +262,11 @@ namespace
             SendMessageW(state.tab, TCM_INSERTITEMW, i, reinterpret_cast<LPARAM>(&item));
         }
 
+        // The tab strip must be tall enough for the tab names in the user interface's font
+        // (a large font or a high DPI scale).
+        utag_theme_apply_font(state.tab, utag_get_theme());
+        state.tabHeight = utag_theme_tab_strip_height(state.tab, state.tabHeight);
+
         // First in tab order.
         SetWindowPos(state.tab, HWND_TOP, 0, 0, 0, 0,
             SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
