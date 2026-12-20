@@ -35,7 +35,6 @@
 
 namespace
 {
-    constexpr int kIdLvTitle = 1801;
     constexpr int kIdLvSearch = 1802;
     constexpr int kIdLvGenre = 1803;
     constexpr int kIdLvList = 1804;
@@ -849,7 +848,7 @@ namespace
                     { L"Station", 170, false }, { L"Genres", 100, false }, { L"Format", 40, false },
                     { L"Bitrate", 45, true }, { L"Description", 145, false }
                 };
-                utag_listview_create(dlg, kIdLvList, 8, 37, 504, 153, columns, _countof(columns),
+                utag_listview_create(dlg, kIdLvList, 8, 24, 504, 166, columns, _countof(columns),
                     utag_pane_columns_load(dlg, utag_pane_columns::live365));
             }
 
@@ -1005,9 +1004,8 @@ namespace
         t.begin(WS_CHILD | DS_CONTROL,
             0, 0, kUtagPaneWidth, kUtagPaneHeight, L"", L"Segoe UI", 8);
 
-        t.item(kStatic, SS_LEFT, 8, 6, 504, 10, kIdLvTitle, L"Live365 Internet Radio Directory");
-        t.item(kEdit, ES_AUTOHSCROLL | WS_BORDER | WS_TABSTOP, 8, 20, 330, 13, kIdLvSearch, L"");
-        t.item(kComboBox, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, 344, 20, 168, 120, kIdLvGenre, L"");
+        t.item(kEdit, ES_AUTOHSCROLL | WS_BORDER | WS_TABSTOP, 8, 7, 330, 13, kIdLvSearch, L"");
+        t.item(kComboBox, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, 344, 7, 168, 120, kIdLvGenre, L"");
         t.item(kStatic, SS_LEFT, 8, 194, 504, 10, kIdLvStatus, L"");
         t.item(kButton, BS_PUSHBUTTON | WS_TABSTOP, 8, 212, 60, 14, kIdLvSearchButton, L"Search");
         t.item(kButton, BS_PUSHBUTTON | WS_TABSTOP, 72, 212, 80, 14, kIdLvImport, L"Import selected");

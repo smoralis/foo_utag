@@ -12,6 +12,7 @@
 #include <memory>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <unordered_set>
 #include <vector>
 
@@ -39,6 +40,13 @@ using Microsoft::WRL::ComPtr;
 //       server said about it (icy-name, icy-genre, icy-br, icy-url) and the content type.
 //       The same action is on the button at the bottom of the tab.
 //
+//   "Create utag from the playing stream, with this image as cover"
+//       On an image (also one under an overlay, or a CSS background image: a small script in
+//       the page notes the image under the pointer): the same, and the image becomes the
+//       station's cover. It is downloaded
+//       right away (with the page as its Referer) and kept beside the .utag as the station's
+//       logo; its address is also stored as the station's "favicon".
+//
 // The file is made in the default utag folder and added to the Web playlist (see
 // Preferences), like the other tabs do.
 // -----------------------------------------------------------------------------
@@ -58,6 +66,7 @@ namespace
     constexpr int kIdWebSavedLabel = 1911;
     constexpr int kIdWebMute = 1912;
     constexpr int kIdWebInvert = 1913;
+    constexpr int kIdWebAdblock = 1914;
 
     // Posted to the tab when a menu item was chosen (the work is not done inside the
     // browser's own event).
@@ -324,6 +333,7 @@ namespace
         bool pendingFromStream = false;
         std::string pendingUrl;
         std::string pendingName;
+        std::string pendingCover; // the image right-clicked as the station's cover
 
         fb2k::CCoreDarkModeHooks darkHooks;
     };
@@ -397,22 +407,25 @@ namespace
         const int gap = px(4, true);
         const int right = client.right - margin;
 
-        // Row 1: navigation, address, Dark mode, Mute, Go.
+        // Row 1: navigation, address, Block ads, Dark mode, Mute, Go.
         const int row1 = px(4, false);
         const int rowHeight = px(14, false);
 
         const int goWidth = px(58, true);
         const int muteWidth = px(46, true);
         const int invertWidth = px(66, true);
+        const int adblockWidth = px(60, true);
         const int goLeft = right - goWidth;
         const int muteLeft = goLeft - gap - muteWidth;
         const int invertLeft = muteLeft - gap - invertWidth;
+        const int adblockLeft = invertLeft - gap - adblockWidth;
         const int addressLeft = px(96, true);
 
         place(kIdWebBack, margin, row1, px(22, true), rowHeight);
         place(kIdWebForward, margin + px(24, true), row1, px(22, true), rowHeight);
         place(kIdWebReload, margin + px(48, true), row1, px(36, true), rowHeight);
-        place(kIdWebAddress, addressLeft, row1, invertLeft - gap - addressLeft, rowHeight);
+        place(kIdWebAddress, addressLeft, row1, adblockLeft - gap - addressLeft, rowHeight);
+        place(kIdWebAdblock, adblockLeft, row1, adblockWidth, rowHeight);
         place(kIdWebInvert, invertLeft, row1, invertWidth, rowHeight);
         place(kIdWebMute, muteLeft, row1, muteWidth, rowHeight);
         place(kIdWebGo, goLeft, row1, goWidth, rowHeight);
@@ -825,6 +838,175 @@ namespace
         return true;
     }
 
+    // Downloads an image into a temporary file (to be deleted by the caller) and checks that
+    // it really is one. The page the image was found on goes along as the Referer, as a
+    // browser sends it: many sites refuse an image that is asked for without it.
+    bool fetch_cover_image(const std::string& url, const std::string& referer,
+        std::wstring& tempFile, std::string& error)
+    {
+        constexpr unsigned long long kMaxImage = 32ull * 1024 * 1024;
+
+        const std::wstring wideUrl = utf8_to_wide(url);
+
+        wchar_t host[256] = {};
+        wchar_t path[2048] = {};
+        wchar_t extra[2048] = {};
+
+        URL_COMPONENTSW parts = {};
+        parts.dwStructSize = sizeof(parts);
+        parts.lpszHostName = host;
+        parts.dwHostNameLength = _countof(host);
+        parts.lpszUrlPath = path;
+        parts.dwUrlPathLength = _countof(path);
+        parts.lpszExtraInfo = extra;
+        parts.dwExtraInfoLength = _countof(extra);
+
+        if (!WinHttpCrackUrl(wideUrl.c_str(), 0, 0, &parts))
+        {
+            error = "the image address is not valid";
+            return false;
+        }
+
+        winhttp_handle session(WinHttpOpen(
+            L"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
+            L"Chrome/120.0 Safari/537.36",
+            WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0));
+        if (!session.valid())
+        {
+            error = "could not start the connection";
+            return false;
+        }
+
+        WinHttpSetTimeouts(session.handle, 10000, 10000, 15000, 30000);
+
+        winhttp_handle connection(WinHttpConnect(session.handle, host, parts.nPort, 0));
+        if (!connection.valid())
+        {
+            error = "could not connect to the image server";
+            return false;
+        }
+
+        const std::wstring target = std::wstring(path) + extra;
+        const DWORD flags = parts.nScheme == INTERNET_SCHEME_HTTPS ? WINHTTP_FLAG_SECURE : 0;
+        const std::wstring wideReferer = is_http_url(referer) ? utf8_to_wide(referer) : std::wstring();
+
+        winhttp_handle request(WinHttpOpenRequest(connection.handle, L"GET", target.c_str(), nullptr,
+            wideReferer.empty() ? WINHTTP_NO_REFERER : wideReferer.c_str(),
+            WINHTTP_DEFAULT_ACCEPT_TYPES, flags));
+        if (!request.valid())
+        {
+            error = "could not open the request";
+            return false;
+        }
+
+        // Only formats a station logo can be saved as are asked for.
+        const wchar_t kAccept[] =
+            L"Accept: image/webp,image/png,image/jpeg,image/gif,image/svg+xml,image/*;q=0.8,*/*;q=0.5\r\n";
+
+        if (!WinHttpSendRequest(request.handle, kAccept, static_cast<DWORD>(-1L),
+            WINHTTP_NO_REQUEST_DATA, 0, 0, 0) ||
+            !WinHttpReceiveResponse(request.handle, nullptr))
+        {
+            error = "the image server did not answer";
+            return false;
+        }
+
+        DWORD status = 0;
+        DWORD statusSize = sizeof(status);
+        if (WinHttpQueryHeaders(request.handle, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+            WINHTTP_HEADER_NAME_BY_INDEX, &status, &statusSize, WINHTTP_NO_HEADER_INDEX) &&
+            status != 200)
+        {
+            error = "the image server answered " + std::to_string(status);
+            return false;
+        }
+
+        wchar_t dir[MAX_PATH + 1] = {};
+        wchar_t file[MAX_PATH] = {};
+        if (GetTempPathW(MAX_PATH, dir) == 0 || GetTempFileNameW(dir, L"utw", 0, file) == 0)
+        {
+            error = "could not create a temporary file";
+            return false;
+        }
+
+        const HANDLE out = CreateFileW(file, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
+            FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (out == INVALID_HANDLE_VALUE)
+        {
+            DeleteFileW(file);
+            error = "could not create a temporary file";
+            return false;
+        }
+
+        unsigned long long total = 0;
+        bool ok = true;
+
+        for (;;)
+        {
+            DWORD available = 0;
+            if (!WinHttpQueryDataAvailable(request.handle, &available) || available == 0)
+                break;
+
+            std::string chunk(available, '\0');
+            DWORD read = 0;
+            if (!WinHttpReadData(request.handle, chunk.data(), available, &read) || read == 0)
+                break;
+
+            total += read;
+            DWORD written = 0;
+            if (total > kMaxImage || !WriteFile(out, chunk.data(), read, &written, nullptr) || written != read)
+            {
+                ok = false;
+                break;
+            }
+        }
+
+        CloseHandle(out);
+
+        if (!ok || total == 0)
+        {
+            DeleteFileW(file);
+            error = total > kMaxImage ? "the image is larger than 32 MB" : "the image could not be downloaded";
+            return false;
+        }
+
+        if (image_extension_by_magic(file).empty())
+        {
+            DeleteFileW(file);
+            error = "the address did not return a supported image (PNG, JPEG, GIF, BMP, WebP or SVG)";
+            return false;
+        }
+
+        tempFile = file;
+        return true;
+    }
+
+    // Downloads the cover in the background and keeps it beside the .utag as the station's
+    // logo (the same file the "Station logo" window makes), so it shows without depending on
+    // the playback-time favicon download. The status line tells how it went.
+    void apply_cover(const state_ptr& s, const std::string& utagPath, const std::string& cover,
+        const std::string& referer, const std::string& name)
+    {
+        std::thread([s, utagPath, cover, referer, name]()
+            {
+                std::wstring temp;
+                std::string error;
+
+                bool ok = fetch_cover_image(cover, referer, temp, error);
+                if (ok)
+                {
+                    ok = set_station_logo_from_file(utagPath, temp, error);
+                    DeleteFileW(temp.c_str());
+                }
+
+                const std::string message = ok
+                    ? "Created a utag for " + name + ", with the image as its cover."
+                    : "Created a utag for " + name + ", but the cover could not be set: " + error + ".";
+
+                fb2k::inMainThread([s, message]() { set_status(s, message); });
+            }).detach();
+    }
+
     // The first stream address in a .pls ("File1=..."), .m3u (plain lines) or .asx (<ref href>).
     std::string first_stream_in(const std::string& text)
     {
@@ -904,7 +1086,8 @@ namespace
 
     // Creates the .utag for `url` (a stream, or a playlist that is read first). `known` is
     // what the browser learned about the stream, when it is that stream.
-    void create_utag(const state_ptr& s, std::string url, std::string name, const stream_info* known)
+    void create_utag(const state_ptr& s, std::string url, std::string name, const stream_info* known,
+        const std::string& cover = std::string())
     {
         if (!IsWindow(s->dlg))
             return;
@@ -955,6 +1138,10 @@ namespace
         if (is_http_url(page))
             station["homepage"] = page;
 
+        // The image that was right-clicked is the station's cover.
+        if (is_http_url(cover))
+            station["favicon"] = cover;
+
         if (known != nullptr)
         {
             if (!known->genre.empty())
@@ -973,10 +1160,20 @@ namespace
 
         set_status(s, "Creating a utag for " + name + "...");
 
+        // With a cover: once the file exists, the image is fetched and kept beside it.
+        radio_import_created onCreated;
+        if (is_http_url(cover))
+            onCreated = [s, cover, page, name](const std::vector<std::string>& paths)
+            {
+                if (!paths.empty())
+                    apply_cover(s, paths.front(), cover, page, name);
+            };
+
         // The status line shows how it ended (the import runs in the background).
         radio_start_import_stations("Web", "Web - " + host_of(page.empty() ? url : page),
             std::vector<json>{ std::move(station) }, folder, true, false,
-            [s](const std::string& message) { set_status(s, message); });
+            [s](const std::string& message) { set_status(s, message); },
+            std::move(onCreated));
     }
 
     void handle_pending(const state_ptr& s)
@@ -990,7 +1187,7 @@ namespace
             }
 
             const stream_info stream = s->stream;
-            create_utag(s, stream.url, stream.name, &stream);
+            create_utag(s, stream.url, stream.name, &stream, s->pendingCover);
             return;
         }
 
@@ -1000,11 +1197,13 @@ namespace
         create_utag(s, s->pendingUrl, s->pendingName, same ? &stream : nullptr);
     }
 
-    void queue(const state_ptr& s, bool fromStream, std::string url, std::string name)
+    void queue(const state_ptr& s, bool fromStream, std::string url, std::string name,
+        std::string cover = std::string())
     {
         s->pendingFromStream = fromStream;
         s->pendingUrl = std::move(url);
         s->pendingName = std::move(name);
+        s->pendingCover = std::move(cover);
         PostMessageW(s->dlg, WM_WEB_CREATE, 0, 0);
     }
 
@@ -1012,7 +1211,8 @@ namespace
 
     void add_menu_item(const state_ptr& s, ICoreWebView2ContextMenuItemCollection* items,
         ICoreWebView2Environment9* environment, UINT32& index, const wchar_t* label,
-        bool fromStream, const std::string& url, const std::string& name)
+        bool fromStream, const std::string& url, const std::string& name,
+        const std::string& cover = std::string())
     {
         ComPtr<ICoreWebView2ContextMenuItem> item;
         if (FAILED(environment->CreateContextMenuItem(label, nullptr,
@@ -1022,15 +1222,89 @@ namespace
         EventRegistrationToken token = {};
         item->add_CustomItemSelected(
             Callback<ICoreWebView2CustomItemSelectedEventHandler>(
-                [s, fromStream, url, name](ICoreWebView2ContextMenuItem*, IUnknown*) -> HRESULT
+                [s, fromStream, url, name, cover](ICoreWebView2ContextMenuItem*, IUnknown*) -> HRESULT
                 {
                     if (s->alive)
-                        queue(s, fromStream, url, name);
+                        queue(s, fromStream, url, name, cover);
                     return S_OK;
                 }).Get(),
             &token);
 
         items->InsertValueAtIndex(index++, item.Get());
+    }
+
+    // Runs in every page (also those already open, and frames): on a right-click, notes the
+    // address of the image under the pointer. WebView2 only reports an image when the click is
+    // right on an <img>; this also sees through overlays and finds CSS background images,
+    // <picture> and SVG <image> elements. The answer is read by cover_read_script().
+    std::string cover_hook_script()
+    {
+        return R"JS((function(){
+if(window.__utagCoverHook)return;window.__utagCoverHook=true;
+function bgUrl(el){
+  var bg='';try{bg=getComputedStyle(el).backgroundImage;}catch(e){}
+  if(!bg||bg==='none')return'';
+  var m=/url\((["']?)(.*?)\1\)/.exec(bg);if(!m)return'';
+  try{return new URL(m[2],document.baseURI).href;}catch(e){return'';}
+}
+function urlOf(el){
+  if(!el||el.nodeType!==1)return'';
+  var tag=el.tagName;
+  if(tag==='HTML'||tag==='BODY')return'';
+  if(tag==='IMG')return el.currentSrc||el.src||'';
+  if(tag==='PICTURE'){var i=el.querySelector('img');return i?(i.currentSrc||i.src||''):'';}
+  if(tag==='image'){return(el.href&&el.href.baseVal)||'';}
+  if(tag==='VIDEO'&&el.poster)return el.poster;
+  return bgUrl(el);
+}
+function find(e){
+  var list=[];
+  try{list=document.elementsFromPoint(e.clientX,e.clientY);}catch(x){}
+  if(!list.length&&e.target)list=[e.target];
+  for(var k=0;k<list.length;k++){
+    var u=urlOf(list[k]);
+    if(u&&/^https?:/i.test(u))return u;
+  }
+  return'';
+}
+function note(u){window.__utagCover=u;window.__utagCoverTime=Date.now();}
+window.addEventListener('contextmenu',function(e){
+  var u=find(e);
+  if(window===window.top)note(u);
+  else{try{window.top.postMessage({utagCover:u},'*');}catch(x){}}
+},true);
+if(window===window.top)window.addEventListener('message',function(e){
+  if(e.data&&typeof e.data.utagCover==='string')note(e.data.utagCover);
+});
+})();)JS";
+    }
+
+    // The image noted by the hook for the click that is being answered (empty when none, or
+    // when the note is old). Reading it clears it.
+    std::string cover_read_script()
+    {
+        return "(function(){var u=window.__utagCover||'',t=window.__utagCoverTime||0;"
+               "window.__utagCover='';return(u&&Date.now()-t<5000)?u:'';})()";
+    }
+
+    // The part of the menu that depends on the image under the pointer: the cover item, and
+    // the separator under the items that were added.
+    void finish_context_menu(const state_ptr& s, ICoreWebView2ContextMenuItemCollection* items,
+        ICoreWebView2Environment9* environment, UINT32 index, const std::string& imageUrl)
+    {
+        // On an image: the playing stream, with that image as the station's cover.
+        if (is_http_url(imageUrl))
+            add_menu_item(s, items, environment, index,
+                L"Create utag from the playing stream, with this image as cover", true,
+                std::string(), std::string(), imageUrl);
+
+        if (index > 0)
+        {
+            ComPtr<ICoreWebView2ContextMenuItem> separator;
+            if (SUCCEEDED(environment->CreateContextMenuItem(L"", nullptr,
+                COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_SEPARATOR, &separator)) && separator)
+                items->InsertValueAtIndex(index, separator.Get());
+        }
     }
 
     void on_context_menu(const state_ptr& s, ICoreWebView2ContextMenuRequestedEventArgs* args)
@@ -1046,15 +1320,24 @@ namespace
 
         LPWSTR text = nullptr;
 
+        COREWEBVIEW2_CONTEXT_MENU_TARGET_KIND kind = COREWEBVIEW2_CONTEXT_MENU_TARGET_KIND_PAGE;
+        target->get_Kind(&kind);
+
         // The address under the pointer: the source of an audio / video element, else a link.
+        // (The source of an image is not a stream: it is offered as the cover below.)
         std::string url;
+        std::string imageUrl;
         BOOL hasSource = FALSE;
         target->get_HasSourceUri(&hasSource);
         if (hasSource)
         {
             text = nullptr;
             target->get_SourceUri(&text);
-            url = take(text);
+
+            if (kind == COREWEBVIEW2_CONTEXT_MENU_TARGET_KIND_IMAGE)
+                imageUrl = take(text);
+            else
+                url = take(text);
         }
 
         std::string linkText;
@@ -1086,12 +1369,47 @@ namespace
             add_menu_item(s, items.Get(), environment.Get(), index,
                 L"Create utag from the stream that is playing", true, std::string(), std::string());
 
-        if (index > 0)
+        // WebView2 named the image under the pointer: the menu is complete.
+        if (is_http_url(imageUrl) || !s->view)
         {
-            ComPtr<ICoreWebView2ContextMenuItem> separator;
-            if (SUCCEEDED(environment->CreateContextMenuItem(L"", nullptr,
-                COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_SEPARATOR, &separator)) && separator)
-                items->InsertValueAtIndex(index, separator.Get());
+            finish_context_menu(s, items.Get(), environment.Get(), index, imageUrl);
+            return;
+        }
+
+        // WebView2 did not (the image sits under an overlay, is a CSS background, the page
+        // handles the click itself...): ask the page which image was under the pointer. The
+        // menu waits for the answer.
+        ComPtr<ICoreWebView2Deferral> deferral;
+        if (FAILED(args->GetDeferral(&deferral)) || !deferral)
+        {
+            finish_context_menu(s, items.Get(), environment.Get(), index, imageUrl);
+            return;
+        }
+
+        const HRESULT hr = s->view->ExecuteScript(
+            utf8_to_wide(cover_read_script()).c_str(),
+            Callback<ICoreWebView2ExecuteScriptCompletedHandler>(
+                [s, items, environment, index, deferral](HRESULT error, LPCWSTR result) -> HRESULT
+                {
+                    std::string cover;
+                    if (SUCCEEDED(error) && result != nullptr)
+                    {
+                        const json value = json::parse(wide_to_utf8(result), nullptr, false);
+                        if (value.is_string())
+                            cover = value.get<std::string>();
+                    }
+
+                    if (s->alive)
+                        finish_context_menu(s, items.Get(), environment.Get(), index, cover);
+
+                    deferral->Complete();
+                    return S_OK;
+                }).Get());
+
+        if (FAILED(hr))
+        {
+            finish_context_menu(s, items.Get(), environment.Get(), index, imageUrl);
+            deferral->Complete();
         }
     }
 
@@ -1481,6 +1799,9 @@ function utagDecide(){
 
         const std::string site = site_key(s->pageUri);
 
+        // (also keeps Block ads in step with the preferences)
+        CheckDlgButton(s->dlg, kIdWebAdblock, g_cfg_web_adblock ? BST_CHECKED : BST_UNCHECKED);
+
         EnableWindow(GetDlgItem(s->dlg, kIdWebInvert), site.empty() ? FALSE : TRUE);
         CheckDlgButton(s->dlg, kIdWebInvert, !site.empty() && site_is_inverted(site) ? BST_CHECKED : BST_UNCHECKED);
     }
@@ -1672,6 +1993,14 @@ function utagDecide(){
                         return S_OK;
                     }).Get(),
                 &token);
+        }
+
+        // The right-click hook (see cover_hook_script): for the pages that load from now on and
+        // for the one that is open already.
+        {
+            const std::wstring hook = utf8_to_wide(cover_hook_script());
+            s->view->AddScriptToExecuteOnDocumentCreated(hook.c_str(), nullptr);
+            s->view->ExecuteScript(hook.c_str(), nullptr);
         }
 
         ComPtr<ICoreWebView2_11> view11;
@@ -1866,6 +2195,7 @@ function utagDecide(){
             fill_bookmarks(state);
 
             CheckDlgButton(dlg, kIdWebMute, g_cfg_web_muted ? BST_CHECKED : BST_UNCHECKED);
+            CheckDlgButton(dlg, kIdWebAdblock, g_cfg_web_adblock ? BST_CHECKED : BST_UNCHECKED);
             layout_controls(state);
             SetDlgItemTextW(dlg, kIdWebStatus, L"Starting the browser...");
 
@@ -1924,6 +2254,12 @@ function utagDecide(){
 
             case kIdWebInvert:
                 toggle_invert(s);
+                return TRUE;
+
+            case kIdWebAdblock:
+                // The same setting as in the preferences. It applies to what the page
+                // requests from now on; reload the page to see the difference.
+                g_cfg_web_adblock = IsDlgButtonChecked(dlg, kIdWebAdblock) == BST_CHECKED;
                 return TRUE;
 
             case kIdWebRemove:
@@ -2035,7 +2371,8 @@ function utagDecide(){
         t.item(kButton, BS_PUSHBUTTON | WS_TABSTOP, 8, 4, 22, 14, kIdWebBack, L"\u25C0");
         t.item(kButton, BS_PUSHBUTTON | WS_TABSTOP, 32, 4, 22, 14, kIdWebForward, L"\u25B6");
         t.item(kButton, BS_PUSHBUTTON | WS_TABSTOP, 56, 4, 36, 14, kIdWebReload, L"Reload");
-        t.item(kEdit, ES_AUTOHSCROLL | WS_BORDER | WS_TABSTOP, 96, 4, 234, 14, kIdWebAddress, L"");
+        t.item(kEdit, ES_AUTOHSCROLL | WS_BORDER | WS_TABSTOP, 96, 4, 170, 14, kIdWebAddress, L"");
+        t.item(kButton, BS_AUTOCHECKBOX | WS_TABSTOP, 270, 4, 60, 14, kIdWebAdblock, L"Block ads");
         t.item(kButton, BS_AUTOCHECKBOX | WS_TABSTOP, 334, 4, 66, 14, kIdWebInvert, L"Dark mode");
         t.item(kButton, BS_AUTOCHECKBOX | WS_TABSTOP, 404, 4, 46, 14, kIdWebMute, L"Mute");
         t.item(kButton, BS_PUSHBUTTON | WS_TABSTOP, 454, 4, 58, 14, kIdWebGo, L"Go");

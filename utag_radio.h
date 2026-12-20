@@ -29,10 +29,13 @@ bool radio_pick_language(HWND owner, std::string& selected);
 // playlist whichever service they come from; it overrides `browseWindow`.
 // `onDone` (optional) is called on the main thread when the import has ended, with a one-line
 // result ("Created 1 utag ...", the error, or "Cancelled.") (radio_import_done: utag_ui.h).
+// `onCreated` (optional) then gets the paths of the files that were created
+// (radio_import_created: utag_ui.h).
 void radio_start_import_stations(const std::string& source,
     const std::string& description, std::vector<json> stations,
     const std::wstring& parentFolder, bool browseWindow,
-    bool searchAllPlaylist = false, radio_import_done onDone = nullptr);
+    bool searchAllPlaylist = false, radio_import_done onDone = nullptr,
+    radio_import_created onCreated = nullptr);
 
 // Looks a stream URL up in Radio Browser (/json/stations/byurl) and returns a
 // .utag station object for it ("@" is `url`, other fields from the directory).

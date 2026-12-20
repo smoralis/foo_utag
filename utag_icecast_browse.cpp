@@ -13,7 +13,6 @@
 
 namespace
 {
-    constexpr int kIdIceTitle = 1501;
     constexpr int kIdIceList = 1502;
     constexpr int kIdIceStatus = 1503;
     constexpr int kIdIceSearch = 1504; // inline search box (edit control)
@@ -558,7 +557,7 @@ namespace
                     { L"Station", 170, false }, { L"Genre", 90, false }, { L"Codec", 60, false },
                     { L"Bitrate", 50, true }, { L"Now playing", 130, false }
                 };
-                utag_listview_create(dlg, kIdIceList, 8, 37, 504, 153, columns, _countof(columns),
+                utag_listview_create(dlg, kIdIceList, 8, 24, 504, 166, columns, _countof(columns),
                     utag_pane_columns_load(dlg, utag_pane_columns::icecast));
             }
             SendDlgItemMessageW(dlg, kIdIceSearch, EM_SETCUEBANNER, TRUE,
@@ -642,9 +641,8 @@ namespace
         dialog_template t;
         t.begin(WS_CHILD | DS_CONTROL,
             0, 0, kUtagPaneWidth, kUtagPaneHeight, L"", L"Segoe UI", 8);
-        t.item(kStatic, SS_LEFT, 8, 6, 504, 10, kIdIceTitle, L"Icecast Directory");
         t.item(kEdit, ES_AUTOHSCROLL | WS_BORDER | WS_TABSTOP,
-            8, 20, 504, 13, kIdIceSearch, L"");
+            8, 7, 504, 13, kIdIceSearch, L"");
         t.item(kStatic, SS_LEFT, 8, 194, 504, 10, kIdIceStatus, L"Loading...");
         t.item(kButton, BS_PUSHBUTTON | WS_TABSTOP, 8, 212, 56, 14, kIdIceRefresh, L"Refresh");
         t.item(kButton, BS_PUSHBUTTON | WS_TABSTOP, 68, 212, 100, 14, kIdIceImport, L"Import selected");

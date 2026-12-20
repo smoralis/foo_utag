@@ -17,7 +17,7 @@
 // used: the "@" URL is the station's own listen stream (its "Audio source").
 namespace
 {
-    constexpr int kIdRTitle = 1601, kIdRSearch = 1602, kIdRList = 1603;
+    constexpr int kIdRSearch = 1602, kIdRList = 1603;
     constexpr int kIdRStatus = 1604, kIdRSearchAll = 1605, kIdRBrowseAll = 1606;
     constexpr int kIdRImport = 1608, kIdRPrevious = 1609, kIdRNext = 1610;
 
@@ -695,7 +695,7 @@ namespace
     INT_PTR CALLBACK proc(HWND w, UINT m, WPARAM p, LPARAM lp) {
         auto* st = (rcast_state*)GetWindowLongPtrW(w, DWLP_USER);
         switch (m) {
-        case WM_INITDIALOG: st = (rcast_state*)lp; SetWindowLongPtrW(w, DWLP_USER, lp); st->darkHooks.AddDialogWithControls(w); { static const utag_lv_column columns[] = { { L"Station", 260, false }, { L"Genre", 120, false }, { L"Page", 120, false } }; utag_listview_create(w, kIdRList, 8, 37, 504, 153, columns, _countof(columns), utag_pane_columns_load(w, utag_pane_columns::rcast)); } SendDlgItemMessageW(w, kIdRSearch, EM_SETCUEBANNER, TRUE, (LPARAM)L"Press Enter to search the whole RCAST directory; typing also narrows the list"); return FALSE;
+        case WM_INITDIALOG: st = (rcast_state*)lp; SetWindowLongPtrW(w, DWLP_USER, lp); st->darkHooks.AddDialogWithControls(w); { static const utag_lv_column columns[] = { { L"Station", 260, false }, { L"Genre", 120, false }, { L"Page", 120, false } }; utag_listview_create(w, kIdRList, 8, 24, 504, 166, columns, _countof(columns), utag_pane_columns_load(w, utag_pane_columns::rcast)); } SendDlgItemMessageW(w, kIdRSearch, EM_SETCUEBANNER, TRUE, (LPARAM)L"Press Enter to search the whole RCAST directory; typing also narrows the list"); return FALSE;
         case WM_COMMAND: if (!st)break;
             if (LOWORD(p) == kIdRSearch) { if (HIWORD(p) == EN_CHANGE && !st->all.empty()) { st->filter = search_text(w); render(w, *st); } return TRUE; }
             if (LOWORD(p) == IDCANCEL && GetFocus() == GetDlgItem(w, kIdRSearch) && !search_text(w).empty()) { SetDlgItemTextW(w, kIdRSearch, L""); return TRUE; }
@@ -716,7 +716,7 @@ namespace
     // empty: nothing is loaded until you search or press Browse all.
     HWND create_pane(HWND parent) {
         constexpr WORD B = 0x0080, E = 0x0081, S = 0x0082, L = 0x0083; dialog_template t; t.begin(WS_CHILD | DS_CONTROL, 0, 0, kUtagPaneWidth, kUtagPaneHeight, L"", L"Segoe UI", 8);
-        t.item(S, SS_LEFT, 8, 6, 504, 10, kIdRTitle, L"RCAST Internet Radio Directory"); t.item(E, ES_AUTOHSCROLL | WS_BORDER | WS_TABSTOP, 8, 20, 504, 13, kIdRSearch, L""); t.item(S, SS_LEFT, 8, 194, 504, 10, kIdRStatus, L"Type a station name, song or genre and press Enter, or press Browse all to list stations.");
+        t.item(E, ES_AUTOHSCROLL | WS_BORDER | WS_TABSTOP, 8, 7, 504, 13, kIdRSearch, L""); t.item(S, SS_LEFT, 8, 194, 504, 10, kIdRStatus, L"Type a station name, song or genre and press Enter, or press Browse all to list stations.");
         t.item(B, BS_PUSHBUTTON | WS_TABSTOP, 8, 212, 88, 14, kIdRSearchAll, L"Search all"); t.item(B, BS_PUSHBUTTON | WS_TABSTOP, 100, 212, 88, 14, kIdRBrowseAll, L"Browse all"); t.item(B, BS_PUSHBUTTON | WS_TABSTOP, 192, 212, 82, 14, kIdRPrevious, L"Previous page"); t.item(B, BS_PUSHBUTTON | WS_TABSTOP, 278, 212, 82, 14, kIdRNext, L"Next page"); t.item(B, BS_PUSHBUTTON | WS_TABSTOP, 366, 212, 96, 14, kIdRImport, L"Import selected");
         auto* st = new rcast_state; HWND w = CreateDialogIndirectParamW(core_api::get_my_instance(), t.data(), parent, proc, (LPARAM)st); if (!w) { delete st; return nullptr; } return w;
     }

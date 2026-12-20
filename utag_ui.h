@@ -6,10 +6,15 @@
 
 #include <functional>
 #include <string>
+#include <vector>
 
 // Told how a background import ended (on the main thread), as one line: "Created 1 utag: ...",
 // the error, or "Cancelled." See radio_start_import_stations (utag_radio.h).
 using radio_import_done = std::function<void(const std::string& message)>;
+
+// Told (on the main thread, after radio_import_done) the paths of the .utag files an import
+// created. Not called when none was created.
+using radio_import_created = std::function<void(const std::vector<std::string>& paths)>;
 
 // ---- utag_ui_util.cpp
 bool pick_folder(HWND owner, const std::wstring& startDir, std::wstring& result);

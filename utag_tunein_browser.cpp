@@ -18,7 +18,6 @@
 
 namespace
 {
-    constexpr int kIdTbTitle = 1301;
     constexpr int kIdTbList = 1302;
     constexpr int kIdTbStatus = 1303;
     constexpr int kIdTbHome = 1304;
@@ -79,9 +78,25 @@ namespace
         }
     }
 
+    // The status line starts with where you are in the directory (the levels below the
+    // home level), then the message: "Countries  >  Germany  |  12 entries."
     void set_status(HWND dlg, const std::string& text)
     {
-        SetDlgItemTextW(dlg, kIdTbStatus, to_wide_safe(text).c_str());
+        std::string line = text;
+
+        const auto* state = reinterpret_cast<const tunein_browser_state*>(GetWindowLongPtrW(dlg, DWLP_USER));
+
+        if (state != nullptr && state->stack.size() > 1)
+        {
+            std::string path;
+
+            for (size_t i = 1; i < state->stack.size(); ++i)
+                path += (path.empty() ? "" : "  >  ") + state->stack[i].title;
+
+            line = text.empty() ? path : path + "  |  " + text;
+        }
+
+        SetDlgItemTextW(dlg, kIdTbStatus, to_wide_safe(line).c_str());
     }
 
     tunein_entry make_link(const std::string& label, const std::string& pathAndQuery)
@@ -556,11 +571,6 @@ namespace
         utag_listview_show_sort(list, level.sort);
         SendMessageW(list, WM_SETREDRAW, TRUE, 0);
         InvalidateRect(list, nullptr, TRUE);
-
-        std::string path = "TuneIn";
-        for (size_t i = 1; i < state.stack.size(); ++i)
-            path += "  >  " + state.stack[i].title;
-        SetDlgItemTextW(dlg, kIdTbTitle, to_wide_safe(path).c_str());
 
         const BOOL canGoBack = state.stack.size() > 1 ? TRUE : FALSE;
         EnableWindow(GetDlgItem(dlg, kIdTbBack), canGoBack);
@@ -1067,7 +1077,7 @@ namespace
                     { L"Bitrate", 46, true }, { L"Reliability", 50, true },
                     { L"Location", 90, false }, { L"Now playing", 130, false }
                 };
-                utag_listview_create(dlg, kIdTbList, 8, 37, 504, 153, columns, _countof(columns),
+                utag_listview_create(dlg, kIdTbList, 8, 24, 504, 166, columns, _countof(columns),
                     utag_pane_columns_load(dlg, utag_pane_columns::tunein));
             }
 
@@ -1219,12 +1229,11 @@ namespace
         t.begin(WS_CHILD | DS_CONTROL,
             0, 0, kUtagPaneWidth, kUtagPaneHeight, L"", L"Segoe UI", 8);
 
-        t.item(kStatic, SS_LEFT, 8, 6, 504, 10, kIdTbTitle, L"");
         t.item(kComboBox, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP,
-            8, 20, 62, 60, kIdTbMode, L"");
+            8, 7, 62, 60, kIdTbMode, L"");
         t.item(kEdit, ES_AUTOHSCROLL | WS_BORDER | WS_TABSTOP,
-            74, 20, 438, 13, kIdTbSearch, L"");
-        t.item(kStatic, SS_LEFT, 8, 194, 504, 10, kIdTbStatus, L"");
+            74, 7, 438, 13, kIdTbSearch, L"");
+        t.item(kStatic, SS_LEFT | SS_ENDELLIPSIS, 8, 194, 504, 10, kIdTbStatus, L"");
 
         t.item(kButton, BS_PUSHBUTTON | WS_TABSTOP, 8, 212, 40, 14, kIdTbHome, L"Home");
         t.item(kButton, BS_PUSHBUTTON | WS_TABSTOP, 52, 212, 40, 14, kIdTbBack, L"< Back");

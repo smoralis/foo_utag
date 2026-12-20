@@ -1213,12 +1213,13 @@ namespace
         // window titles and the results log), e.g. "Icecast Directory".
         radio_import_task(std::string source, std::string description,
             std::vector<json> stations, std::wstring parentFolder, bool browseWindow,
-            bool searchAllPlaylist, radio_import_done onDone = nullptr)
+            bool searchAllPlaylist, radio_import_done onDone = nullptr,
+            radio_import_created onCreated = nullptr)
             : m_preset(true), m_source(std::move(source)),
             m_description(std::move(description)),
             m_presetStations(std::move(stations)), m_parent(std::move(parentFolder)),
             m_browseWindow(browseWindow), m_searchAllPlaylist(searchAllPlaylist),
-            m_onDone(std::move(onDone)) {
+            m_onDone(std::move(onDone)), m_onCreated(std::move(onCreated)) {
         }
 
         void run(threaded_process_status& status, abort_callback& abort) override
@@ -1340,6 +1341,9 @@ namespace
                     done += " (skipped " + std::to_string(m_skipped) + ", failed " +
                         std::to_string(m_failed) + ")";
                 notify(done);
+
+                if (m_onCreated)
+                    m_onCreated(m_createdPaths);
             }
             else
             {
@@ -1520,6 +1524,7 @@ namespace
         std::vector<std::string> m_logEntries;
         std::vector<std::string> m_createdPaths; // for the playlist
         radio_import_done m_onDone;              // told how the import ended (may be empty)
+        radio_import_created m_onCreated;        // told which files were created (may be empty)
         size_t m_loggedCount = 0;
         unsigned m_created = 0;
         unsigned m_skipped = 0;
@@ -1572,11 +1577,11 @@ bool radio_pick_language(HWND owner, std::string& selected)
 void radio_start_import_stations(const std::string& source,
     const std::string& description, std::vector<json> stations,
     const std::wstring& parentFolder, bool browseWindow, bool searchAllPlaylist,
-    radio_import_done onDone)
+    radio_import_done onDone, radio_import_created onCreated)
 {
     service_ptr_t<threaded_process_callback> task =
         new service_impl_t<radio_import_task>(source, description, std::move(stations),
-            parentFolder, browseWindow, searchAllPlaylist, std::move(onDone));
+            parentFolder, browseWindow, searchAllPlaylist, std::move(onDone), std::move(onCreated));
 
     const std::string title = "Importing stations from " + source + "...";
     utag_run_modeless(

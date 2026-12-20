@@ -17,7 +17,6 @@
 
 namespace
 {
-    constexpr int kIdRbbTitle = 1401;
     constexpr int kIdRbbList = 1402;
     constexpr int kIdRbbStatus = 1403;
     constexpr int kIdRbbHome = 1404;
@@ -90,9 +89,25 @@ namespace
         }
     }
 
+    // The status line starts with where you are in the directory (the levels below the
+    // home level), then the message: "Countries  >  Germany  |  12 entries."
     void set_status(HWND dlg, const std::string& text)
     {
-        SetDlgItemTextW(dlg, kIdRbbStatus, to_wide_safe(text).c_str());
+        std::string line = text;
+
+        const auto* state = reinterpret_cast<const browse_state*>(GetWindowLongPtrW(dlg, DWLP_USER));
+
+        if (state != nullptr && state->stack.size() > 1)
+        {
+            std::string path;
+
+            for (size_t i = 1; i < state->stack.size(); ++i)
+                path += (path.empty() ? "" : "  >  ") + state->stack[i].title;
+
+            line = text.empty() ? path : path + "  |  " + text;
+        }
+
+        SetDlgItemTextW(dlg, kIdRbbStatus, to_wide_safe(line).c_str());
     }
 
     std::string trim_ascii(const std::string& text)
@@ -400,11 +415,6 @@ namespace
         utag_listview_show_sort(list, level.sort);
         SendMessageW(list, WM_SETREDRAW, TRUE, 0);
         InvalidateRect(list, nullptr, TRUE);
-
-        std::string path = "Radio Browser";
-        for (size_t i = 1; i < state.stack.size(); ++i)
-            path += "  >  " + state.stack[i].title;
-        SetDlgItemTextW(dlg, kIdRbbTitle, to_wide_safe(path).c_str());
 
         const BOOL canGoBack = state.stack.size() > 1 ? TRUE : FALSE;
         EnableWindow(GetDlgItem(dlg, kIdRbbBack), canGoBack);
@@ -743,7 +753,7 @@ namespace
                     { L"Clicks", 40, true }, { L"Votes", 36, true },
                     { L"Country", 70, false }, { L"Tags", 120, false }
                 };
-                utag_listview_create(dlg, kIdRbbList, 8, 37, 504, 153, columns, _countof(columns),
+                utag_listview_create(dlg, kIdRbbList, 8, 24, 504, 166, columns, _countof(columns),
                     utag_pane_columns_load(dlg, utag_pane_columns::radio_browser));
             }
 
@@ -877,10 +887,9 @@ namespace
         t.begin(WS_CHILD | DS_CONTROL,
             0, 0, kUtagPaneWidth, kUtagPaneHeight, L"", L"Segoe UI", 8);
 
-        t.item(kStatic, SS_LEFT, 8, 6, 504, 10, kIdRbbTitle, L"");
         t.item(kEdit, ES_AUTOHSCROLL | WS_BORDER | WS_TABSTOP,
-            8, 20, 504, 13, kIdRbbSearch, L"");
-        t.item(kStatic, SS_LEFT, 8, 194, 504, 10, kIdRbbStatus, L"");
+            8, 7, 504, 13, kIdRbbSearch, L"");
+        t.item(kStatic, SS_LEFT | SS_ENDELLIPSIS, 8, 194, 504, 10, kIdRbbStatus, L"");
 
         t.item(kButton, BS_PUSHBUTTON | WS_TABSTOP, 8, 212, 40, 14, kIdRbbHome, L"Home");
         t.item(kButton, BS_PUSHBUTTON | WS_TABSTOP, 52, 212, 40, 14, kIdRbbBack, L"< Back");

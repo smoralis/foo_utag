@@ -1711,11 +1711,11 @@ namespace
 
     // The rows of the pane are laid out here, in pixels, after the user interface's font
     // was applied (it is often wider than the 8 pt Segoe UI the dialog was designed in):
-    //   row 1  search box, the filters (Country, Genre, Bitrate min to max, Max results)
-    //          and the Search button; the filters are hidden when "Show filters" is off
-    //          (and then not applied) and the search box takes their place
-    //   row 2  the "Show filters" check box, at the x of the Country box; the directory
-    //          check boxes share the row when they fit to its left, else they take row 3
+    //   row 1  search box, the "Show filters" check box, the filters (Country, Genre,
+    //          Bitrate min to max, Max results) and the Search button; the filters are hidden
+    //          when "Show filters" is off (and then not applied); the search box and the
+    //          check box keep their places and sizes either way
+    //   row 2  the directory check boxes
     // and the result list starts below the last row. The filter boxes have no captions of their
     // own: they carry a cue text (Country, Genre, Min, Max, Max results). Country is a
     // drop-down list of countries that also takes free text.
@@ -1796,17 +1796,23 @@ namespace
         const int kbpsWidth = textWidth(GetDlgItem(dlg, kIdAllLabelKbps)) + 2;
         const int maxWidth = average * 11 + 10;
 
+        const int glyph = GetSystemMetrics(SM_CXMENUCHECK) + 8; // check mark and its gap
+        const int showFiltersWidth = glyph + textWidth(GetDlgItem(dlg, kIdAllShowFilters));
+
         const int total = countryWidth + gap + genreWidth + gap + bitrateWidth + tight + toWidth +
             tight + bitrateWidth + tight + kbpsWidth + gap + maxWidth;
 
         // Where the filters start (the Country box). Never squeeze the search box below a
-        // usable width. The "Show filters" check box stays at this x also while the filters
-        // are hidden.
+        // usable width. The "Show filters" check box sits between the search box and the
+        // Country box; it and the search box stay put also while the filters are hidden.
         const int minSearch = average * 14;
         const int countryX = (std::max)(static_cast<int>(buttonRect.left) - gap - total,
-            static_cast<int>(searchRect.left) + minSearch + gap);
+            static_cast<int>(searchRect.left) + minSearch + gap + showFiltersWidth + gap);
 
-        const int searchRight = showFilters ? countryX - gap : static_cast<int>(buttonRect.left) - gap;
+        const int showFiltersX = countryX - gap - showFiltersWidth;
+
+        // The search box keeps its width whether the filters are shown or not.
+        const int searchRight = showFiltersX - gap;
 
         if (showFilters)
         {
@@ -1859,34 +1865,25 @@ namespace
             (std::max)(searchRight - static_cast<int>(searchRect.left), 40), editHeight,
             SWP_NOZORDER | SWP_NOACTIVATE);
 
-        // Row 2: the "Show filters" check box, at the x of the Country box. The directory
-        // check boxes share the row when they fit to its left, else they take row 3.
+        // The "Show filters" check box, on row 1 between the search box and the Country box,
+        // centred on the height of the search box.
         const int checkTop = state->optionTop;
         const int checkHeight = (std::max)(static_cast<int>(firstRect.bottom - firstRect.top),
             static_cast<int>(metrics.tmHeight) + 2);
-        const int glyph = GetSystemMetrics(SM_CXMENUCHECK) + 8; // check mark and its gap
         const int boxGap = 14;
-
-        const int directoryIds[] = { kIdAllRadio, kIdAllTunein, kIdAllIcecast, kIdAllRcast, kIdAllLive365 };
-        int directoriesWidth = 0;
-        for (const int id : directoryIds)
-        {
-            const HWND box = GetDlgItem(dlg, id);
-            if (box != nullptr)
-                directoriesWidth += glyph + textWidth(box) + boxGap;
-        }
-
-        const int left = firstRect.left;
-        const bool sameRow = left + directoriesWidth <= countryX;
-        const int directoriesTop = sameRow ? checkTop : checkTop + checkHeight + 4;
-        const int rowsBottom = directoriesTop + checkHeight;
 
         {
             const HWND box = GetDlgItem(dlg, kIdAllShowFilters);
             if (box != nullptr)
-                SetWindowPos(box, nullptr, countryX, checkTop, glyph + textWidth(box), checkHeight,
-                    SWP_NOZORDER | SWP_NOACTIVATE);
+                SetWindowPos(box, nullptr, showFiltersX, editTop + (editHeight - checkHeight) / 2,
+                    showFiltersWidth, checkHeight, SWP_NOZORDER | SWP_NOACTIVATE);
         }
+
+        // Row 2: the directory check boxes, where the template put them.
+        const int directoryIds[] = { kIdAllRadio, kIdAllTunein, kIdAllIcecast, kIdAllRcast, kIdAllLive365 };
+        const int left = firstRect.left;
+        const int directoriesTop = checkTop;
+        const int rowsBottom = directoriesTop + checkHeight;
 
         int x = left;
         for (const int id : directoryIds)
@@ -2156,6 +2153,14 @@ namespace
             kIdAllSearch,
             L"");
 
+        // Between the search box and the filters (positions are set by layout_option_rows).
+        t.item(
+            kButton,
+            BS_AUTOCHECKBOX | WS_TABSTOP,
+            310, 7, 60, 10,
+            kIdAllShowFilters,
+            L"Show filters");
+
         // Filters, on the search row (positions and sizes are set by layout_option_rows).
         t.item(kCombo, CBS_DROPDOWN | CBS_AUTOHSCROLL | CBS_NOINTEGRALHEIGHT | WS_VSCROLL | WS_TABSTOP, 200, 7, 50, 100, kIdAllCountry, L"");
         t.item(kEdit, ES_AUTOHSCROLL | WS_BORDER | WS_TABSTOP, 244, 7, 40, 13, kIdAllGenre, L"");
@@ -2206,13 +2211,6 @@ namespace
             250, 25, 50, 10,
             kIdAllLive365,
             L"Live365");
-
-        t.item(
-            kButton,
-            BS_AUTOCHECKBOX | WS_TABSTOP,
-            310, 25, 60, 10,
-            kIdAllShowFilters,
-            L"Show filters");
 
         t.item(
             kStatic,
