@@ -43,6 +43,7 @@ namespace
         { L"Icecast",       L"Icecast Directory", L"https://dir.xiph.org/" },
         { L"RCAST",         L"RCAST",            L"https://dir.rcast.net/" },
         { L"Live365",       L"Live365",          L"https://live365.com/" },
+        { L"radio.net",     L"radio.net",        L"https://www.radio.net/" },
     };
 
     struct segment

@@ -806,7 +806,15 @@ inline void utag_theme_fit_pane_to_font(HWND dlg, int listId)
     using namespace utag_theme_detail;
 
     const HWND list = dlg != nullptr ? GetDlgItem(dlg, listId) : nullptr;
-    const HFONT font = dlg != nullptr ? reinterpret_cast<HFONT>(SendMessageW(dlg, WM_GETFONT, 0, 0)) : nullptr;
+
+    // The font is read from the list (and every other control), not from the dialog: a dialog
+    // box does not reliably hand out the font that was given to it afterwards, but keeps
+    // answering with the font of its template (8 pt Segoe UI). Measuring that would size the
+    // boxes and buttons for the small font while their text is drawn in the user interface's
+    // (larger, or DPI-scaled) font, and the text would be cut off.
+    HFONT font = list != nullptr ? reinterpret_cast<HFONT>(SendMessageW(list, WM_GETFONT, 0, 0)) : nullptr;
+    if (font == nullptr && dlg != nullptr)
+        font = reinterpret_cast<HFONT>(SendMessageW(dlg, WM_GETFONT, 0, 0));
 
     if (list == nullptr || font == nullptr)
         return;

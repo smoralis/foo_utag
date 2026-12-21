@@ -32,6 +32,7 @@
     <ClCompile Include="utag_attribution.cpp" />
     <ClCompile Include="utag_import_window.cpp" />
     <ClCompile Include="utag_live365.cpp" />
+    <ClCompile Include="utag_radionet.cpp" />
     <ClCompile Include="utag_footuner.cpp" />
     <ClCompile Include="utag_web.cpp" />
     <ClCompile Include="utag_rcast_browse.cpp" />

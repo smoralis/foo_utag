@@ -16,6 +16,7 @@
 //   Icecast        the Icecast directory, filtered locally
 //   RCAST          the RCAST directory, searched server-side
 //   Live365        the Live365 directory, by name or genre
+//   radio.net      the radio.net directory, by name or keyword
 //   Web            a web browser (WebView2): right-click a station to create a utag
 //
 // Each tab is a child dialog (a "pane", created by a factory in the file that
@@ -49,6 +50,7 @@ namespace
         pane_icecast,
         pane_rcast,
         pane_live365,
+        pane_radionet,
         pane_web,
         pane_count
     };
@@ -67,6 +69,7 @@ namespace
         { L"Icecast", utag_create_icecast_pane },
         { L"RCAST", utag_create_rcast_pane },
         { L"Live365", utag_create_live365_pane },
+        { L"radio.net", utag_create_radionet_pane },
         { L"Web", utag_create_web_pane },
     };
 
@@ -128,9 +131,33 @@ namespace
         if (GetPropW(pane, L"utag_own_layout") != nullptr)
             return;
 
-        const int topBand = client.bottom * 30 / 100;    // search row
-        const int bottomBand = client.bottom * 80 / 100; // status line and buttons
-        const int rightEdge = client.right - 20;         // spans to the right margin
+        // What is a "search row" control and what a "status line / button" control is decided
+        // by where it sits against the result list: above it, or below it. (Fixed fractions of
+        // the pane's height do not do: with a large font or a high DPI scale the rows under
+        // the list are taller, the status line rises above the 80% line, is no longer
+        // taken for a bottom control, stays put when the window grows and ends up under the
+        // list.) Without a list the fractions are used.
+        int topBand = client.bottom * 30 / 100;    // search row
+        int bottomBand = client.bottom * 80 / 100; // status line and buttons
+        const int rightEdge = client.right - 20;   // spans to the right margin
+
+        for (HWND child = GetWindow(pane, GW_CHILD); child != nullptr;
+            child = GetWindow(child, GW_HWNDNEXT))
+        {
+            wchar_t cls[32] = {};
+            GetClassNameW(child, cls, _countof(cls));
+
+            if (_wcsicmp(cls, L"ListBox") != 0 && _wcsicmp(cls, L"SysListView32") != 0)
+                continue;
+
+            RECT list = {};
+            GetWindowRect(child, &list);
+            MapWindowPoints(nullptr, pane, reinterpret_cast<POINT*>(&list), 2);
+
+            topBand = list.top;
+            bottomBand = list.bottom;
+            break;
+        }
 
         for (HWND child = GetWindow(pane, GW_CHILD); child != nullptr;
             child = GetWindow(child, GW_HWNDNEXT))
@@ -603,6 +630,8 @@ namespace
             return panel ? g_cfg_panel_icecast_columns : g_cfg_icecast_columns;
         case utag_pane_columns::live365:
             return panel ? g_cfg_panel_live365_columns : g_cfg_live365_columns;
+        case utag_pane_columns::radio_net:
+            return panel ? g_cfg_panel_radionet_columns : g_cfg_radionet_columns;
         case utag_pane_columns::rcast:
         default:
             return panel ? g_cfg_panel_rcast_columns : g_cfg_rcast_columns;

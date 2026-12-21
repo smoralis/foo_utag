@@ -70,7 +70,7 @@ std::string add_to_new_folder_playlist(const std::wstring& folder,
 // preferences; defaults RadioBrowser, Tunein, Icecast and RCAST). Appends `createdPaths` (the new .utag files) to the
 // service's playlist, creating it when missing, and makes it active. Returns a
 // one-line note for the results log. Main thread only.
-enum class utag_service { radio_browser, tunein, icecast, rcast, live365, web, search_all };
+enum class utag_service { radio_browser, tunein, icecast, rcast, live365, radio_net, web, search_all };
 const char* utag_default_playlist_name(utag_service service);
 std::string add_to_service_playlist(utag_service service,
     const std::vector<std::string>& createdPaths, HWND owner);
@@ -123,6 +123,7 @@ HWND utag_create_tunein_pane(HWND parent);        // utag_tunein_browser.cpp
 HWND utag_create_icecast_pane(HWND parent);       // utag_icecast_browse.cpp
 HWND utag_create_rcast_pane(HWND parent);         // utag_rcast_browse.cpp
 HWND utag_create_live365_pane(HWND parent);       // utag_live365.cpp
+HWND utag_create_radionet_pane(HWND parent);      // utag_radionet.cpp
 HWND utag_create_web_pane(HWND parent);           // utag_web.cpp (WebView2 browser)
 
 // One Live365 station found by name (utag_live365.cpp).
@@ -144,6 +145,37 @@ struct live365_hit
 // worker thread. Returns false with `error` set on failure; nothing found is success.
 bool live365_search_by_name(const std::string& query, abort_callback& abort,
     std::vector<live365_hit>& hits, std::string& error);
+
+// One radio.net station (utag_radionet.cpp).
+struct radionet_hit
+{
+    std::string id;          // radio.net's id of the station (its slug)
+    std::string name;
+    std::string genres;      // "Pop, News" (genres and topics)
+    std::string city;
+    std::string country;
+    std::string language;
+    std::string description;
+    std::string logo;
+    std::string website;     // the station's own site (empty when not given)
+    std::string page;        // the station's page on radio.net
+    std::string url;         // stream address; empty when the search answer had none
+    std::string codec;       // "MP3", "AAC" (empty when not given)
+    int bitrate = 0;         // kbps, 0 when not given
+    json station;            // Radio Browser shaped station object for the importer
+};
+
+// Searches radio.net by name or keyword, up to maxResults stations (HTTPS GET to
+// prod.radio-api.net). Safe to call from a worker thread. Returns false with `error` set
+// on failure; nothing found is success.
+bool radionet_search_by_name(const std::string& query, size_t maxResults, abort_callback& abort,
+    std::vector<radionet_hit>& hits, std::string& error);
+
+// Gets the stream address of the radio.net stations (station objects made by the search)
+// that came without one, in a progress window on `owner`. Stations that still have none
+// are removed from `stations` and counted in `note`. Returns false when cancelled.
+// Main thread only.
+bool radionet_resolve_stations(HWND owner, std::vector<json>& stations, std::string& note);
 
 // The attribution line at the bottom-right of each tab ("Data from Radio Browser", a link
 // to the directory's official page; utag_attribution.cpp). The Search window and the Search
@@ -175,7 +207,8 @@ enum class utag_pane_columns
     tunein,
     icecast,
     rcast,
-    live365
+    live365,
+    radio_net
 };
 
 bool utag_pane_in_panel(HWND pane);

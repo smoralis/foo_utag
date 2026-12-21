@@ -1181,11 +1181,11 @@ namespace
             }
         }
 
-        // Live365 stations: keep the description and the station's mount id, and say where
-        // the station comes from (the genres are already in "genre", from the tags).
-        if (json_text(station, "source") == "Live365")
+        // Live365 and radio.net stations: keep the description (Live365's mount id, radio.net's
+        // page), and say where the station comes from (the genres are already in "genre", from the tags).
+        if (json_text(station, "source") == "Live365" || json_text(station, "source") == "radio.net")
         {
-            for (const char* key : { "description", "mount_id", "source" })
+            for (const char* key : { "description", "mount_id", "source", "directory_url" })
             {
                 const std::string value = json_text(station, key);
                 if (!value.empty())
@@ -1295,6 +1295,7 @@ namespace
                     m_source == "Icecast Directory" ? utag_service::icecast :
                     m_source == "RCAST Directory" ? utag_service::rcast :
                     m_source == "Live365" ? utag_service::live365 :
+                    m_source.rfind("radio.net", 0) == 0 ? utag_service::radio_net :
                     m_source == "Web" ? utag_service::web :
                     utag_service::radio_browser,
                     m_createdPaths, owner)
@@ -1507,6 +1508,8 @@ namespace
                 return "TuneIn";
             if (m_source.rfind("Live365", 0) == 0)
                 return "Live365";
+            if (m_source.rfind("radio.net", 0) == 0)
+                return "radio.net";
             if (m_source.rfind("Web", 0) == 0)
                 return "Web";
             return "Radio Browser";

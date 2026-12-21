@@ -238,7 +238,8 @@ namespace
             { "TuneIn", "https://tunein.com/" },
             { "Icecast Directory", "https://dir.xiph.org/" },
             { "RCAST", "https://dir.rcast.net/" },
-            { "Live365", "https://live365.com/" }
+            { "Live365", "https://live365.com/" },
+            { "radio.net", "https://www.radio.net/" }
         };
     }
 

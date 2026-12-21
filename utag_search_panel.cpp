@@ -110,9 +110,33 @@ namespace
         if (GetPropW(pane, L"utag_own_layout") != nullptr)
             return;
 
-        const int topBand = client.bottom * 30 / 100;    // search row
-        const int bottomBand = client.bottom * 80 / 100; // status line and buttons
-        const int rightEdge = client.right - 20;         // spans to the right margin
+        // What is a "search row" control and what a "status line / button" control is decided
+        // by where it sits against the result list: above it, or below it. (Fixed fractions of
+        // the pane's height do not do: with a large font or a high DPI scale the rows under
+        // the list are taller, the status line rises above the 80% line, is no longer
+        // taken for a bottom control, stays put when the window grows and ends up under the
+        // list.) Without a list the fractions are used.
+        int topBand = client.bottom * 30 / 100;    // search row
+        int bottomBand = client.bottom * 80 / 100; // status line and buttons
+        const int rightEdge = client.right - 20;   // spans to the right margin
+
+        for (HWND child = GetWindow(pane, GW_CHILD); child != nullptr;
+            child = GetWindow(child, GW_HWNDNEXT))
+        {
+            wchar_t cls[32] = {};
+            GetClassNameW(child, cls, _countof(cls));
+
+            if (_wcsicmp(cls, L"ListBox") != 0 && _wcsicmp(cls, L"SysListView32") != 0)
+                continue;
+
+            RECT list = {};
+            GetWindowRect(child, &list);
+            MapWindowPoints(nullptr, pane, reinterpret_cast<POINT*>(&list), 2);
+
+            topBand = list.top;
+            bottomBand = list.bottom;
+            break;
+        }
 
         for (HWND child = GetWindow(pane, GW_CHILD); child != nullptr;
             child = GetWindow(child, GW_HWNDNEXT))
