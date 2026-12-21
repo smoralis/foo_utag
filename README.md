@@ -500,7 +500,7 @@ If one directory fails, the others can still return results. The status line ide
 
 #### Filters
 
-Check **Show filters** (on by default) to display and use the country, genre, bitrate and max-results filters. Uncheck it to hide the filter boxes, expand the search field and ignore those filters on the next search; entered values remain available when you show the boxes again. The checkbox state is remembered. Filters are applied to the combined results when you search. Leave an individual filter empty to disable it.
+The country, genre, bitrate and max-results filters sit on the search row, between the search box and the Search button. Filters are applied to the combined results when you search. Leave an individual filter empty to disable it.
 
 - **Country:** choose a country from the drop-down or type your own text. Every entered word must match. Radio Browser uses the station's country name and code. radio.net gives the station's country name. Other directories (TuneIn, Icecast, RCAST and Live365) do not provide a country field, so the station name and description are searched instead.
 - **Genre:** every entered word must match. Radio Browser uses tags; Icecast, Live365 and radio.net use genre; RCAST uses the genre labels in its directory listing when available. TuneIn and RCAST entries without labels are matched against station name and description.
@@ -525,7 +525,7 @@ Click a column header to sort by that column; click it again to reverse the orde
 
 Unknown values in the number columns (Bitrate, Clicks, Votes and Reliability) appear first in ascending order and last in descending order. To show the highest known values first, sort the column in descending order.
 
-Column widths and visibility, selected directory checkboxes and the **Show filters** state are remembered. The other directory tabs also support column sorting and remember their widths. In Radio Browser and TuneIn, category and section entries stay in place while stations are sorted within their lists. Icecast and RCAST keep the selected sort order when refreshed or when another page is loaded.
+Column widths and visibility, selected directory checkboxes are remembered. The other directory tabs also support column sorting and remember their widths. In Radio Browser and TuneIn, category and section entries stay in place while stations are sorted within their lists. Icecast and RCAST keep the selected sort order when refreshed or when another page is loaded.
 
 #### Importing from All
 
@@ -550,7 +550,7 @@ Differences from the window:
 
 - The panel has no **Close** button.
 - **Esc** only clears the search box.
-- The panel remembers its own column widths and visibility and, in the **All** tab, its own ticked directories and **Show filters** state, separate from the window's. A panel that has not saved anything yet starts from the window's. All panels share one set of these settings.
+- The panel remembers its own column widths and visibility and, in the **All** tab, its own ticked directories, separate from the window's. A panel that has not saved anything yet starts from the window's. All panels share one set of these settings.
 - The panel and window can be open at the same time.
 - You can add more than one panel.
 

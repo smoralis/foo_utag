@@ -310,6 +310,11 @@ namespace
         HWND dlg = nullptr;
         bool alive = true;
 
+        // Where the browser goes, in pixels: set by layout_controls from the height of the
+        // rows above and below it (0: not measured yet).
+        int browserTop = 0;
+        int browserBottomMargin = 0;
+
         ComPtr<ICoreWebView2Environment> environment;
         ComPtr<ICoreWebView2Controller> controller;
         ComPtr<ICoreWebView2> view;
@@ -404,52 +409,122 @@ namespace
                     SWP_NOZORDER | SWP_NOACTIVATE);
         };
 
-        const int margin = px(8, true);
-        const int gap = px(4, true);
+        // The sizes follow the font in use (a large font or a high DPI scale), not only the
+        // dialog units of the template: the font is read from a control, because a dialog
+        // keeps answering with the font of its template.
+        const HWND probe = GetDlgItem(s->dlg, kIdWebGo);
+        const HFONT font = probe != nullptr ? reinterpret_cast<HFONT>(SendMessageW(probe, WM_GETFONT, 0, 0)) : nullptr;
+
+        const HDC dc = GetDC(s->dlg);
+        const HGDIOBJ oldFont = (dc != nullptr && font != nullptr) ? SelectObject(dc, font) : nullptr;
+
+        TEXTMETRICW metrics = {};
+        if (dc != nullptr)
+            GetTextMetricsW(dc, &metrics);
+
+        const int textHeight = (std::max)(static_cast<int>(metrics.tmHeight), px(8, false));
+        const int averageChar = (std::max)(static_cast<int>(metrics.tmAveCharWidth), px(2, true));
+
+        // The width of a control's text, in pixels.
+        const auto text_width = [&](int id)
+        {
+            const HWND control = GetDlgItem(s->dlg, id);
+            wchar_t text[160] = {};
+            SIZE size = {};
+
+            if (control != nullptr && dc != nullptr)
+            {
+                GetWindowTextW(control, text, _countof(text));
+                GetTextExtentPoint32W(dc, text, lstrlenW(text), &size);
+            }
+
+            return static_cast<int>(size.cx);
+        };
+
+        const int checkGlyph = GetSystemMetrics(SM_CXMENUCHECK) + 8; // the box and its gap
+
+        // A button is at least as wide as designed and wide enough for its text; so is a
+        // check box (the box and its text).
+        const auto button_width = [&](int id, int designedDu)
+        {
+            return (std::max)(px(designedDu, true), text_width(id) + 3 * averageChar + 6);
+        };
+
+        const auto check_width = [&](int id, int designedDu)
+        {
+            return (std::max)(px(designedDu, true), text_width(id) + checkGlyph + averageChar);
+        };
+
+        const int margin = 0; // the tab fills the width the Search window gives it
+        const int gap = px(3, true);
+        const int vgap = px(3, false);
         const int right = client.right - margin;
 
-        // Row 1: navigation, address, Block ads, Dark mode, Mute, Go.
-        const int row1 = px(4, false);
-        const int rowHeight = px(14, false);
+        // Tall enough for the text of the boxes and buttons.
+        const int rowHeight = (std::max)(px(14, false), textHeight + 10);
+        const int labelHeight = textHeight + 2;
 
-        const int goWidth = px(58, true);
-        const int muteWidth = px(46, true);
-        const int invertWidth = px(66, true);
-        const int adblockWidth = px(60, true);
+        // Row 1: navigation, address, Block ads, Dark mode, Mute, Go.
+        const int row1 = vgap;
+
+        const int backWidth = button_width(kIdWebBack, 22);
+        const int forwardWidth = button_width(kIdWebForward, 22);
+        const int reloadWidth = button_width(kIdWebReload, 36);
+        const int goWidth = button_width(kIdWebGo, 40);
+        const int muteWidth = check_width(kIdWebMute, 46);
+        const int invertWidth = check_width(kIdWebInvert, 66);
+        const int adblockWidth = check_width(kIdWebAdblock, 60);
+
         const int goLeft = right - goWidth;
         const int muteLeft = goLeft - gap - muteWidth;
         const int invertLeft = muteLeft - gap - invertWidth;
         const int adblockLeft = invertLeft - gap - adblockWidth;
-        const int addressLeft = px(96, true);
 
-        place(kIdWebBack, margin, row1, px(22, true), rowHeight);
-        place(kIdWebForward, margin + px(24, true), row1, px(22, true), rowHeight);
-        place(kIdWebReload, margin + px(48, true), row1, px(36, true), rowHeight);
-        place(kIdWebAddress, addressLeft, row1, adblockLeft - gap - addressLeft, rowHeight);
+        const int forwardLeft = margin + backWidth + gap;
+        const int reloadLeft = forwardLeft + forwardWidth + gap;
+        const int addressLeft = reloadLeft + reloadWidth + gap;
+
+        place(kIdWebBack, margin, row1, backWidth, rowHeight);
+        place(kIdWebForward, forwardLeft, row1, forwardWidth, rowHeight);
+        place(kIdWebReload, reloadLeft, row1, reloadWidth, rowHeight);
+        place(kIdWebAddress, addressLeft, row1, (std::max)(adblockLeft - gap - addressLeft, px(40, true)), rowHeight);
         place(kIdWebAdblock, adblockLeft, row1, adblockWidth, rowHeight);
         place(kIdWebInvert, invertLeft, row1, invertWidth, rowHeight);
         place(kIdWebMute, muteLeft, row1, muteWidth, rowHeight);
         place(kIdWebGo, goLeft, row1, goWidth, rowHeight);
 
         // Row 2: the saved directories (the combo's height is that of its drop-down list).
-        const int row2 = px(22, false);
-        const int removeWidth = px(50, true);
-        const int saveWidth = px(60, true);
+        const int row2 = row1 + rowHeight + vgap;
+        const int removeWidth = button_width(kIdWebRemove, 50);
+        const int saveWidth = button_width(kIdWebSave, 60);
+        const int labelWidth = text_width(kIdWebSavedLabel) + averageChar;
         const int removeLeft = right - removeWidth;
         const int saveLeft = removeLeft - gap - saveWidth;
-        const int comboLeft = px(62, true);
+        const int comboLeft = margin + labelWidth + gap;
 
-        place(kIdWebSavedLabel, margin, row2 + px(3, false), px(52, true), px(10, false));
-        place(kIdWebSaved, comboLeft, row2, saveLeft - gap - comboLeft, px(120, false));
+        place(kIdWebSavedLabel, margin, row2 + (rowHeight - labelHeight) / 2, labelWidth, labelHeight);
+        place(kIdWebSaved, comboLeft, row2, (std::max)(saveLeft - gap - comboLeft, px(40, true)),
+            (std::max)(px(120, false), textHeight * 10));
         place(kIdWebSave, saveLeft, row2, saveWidth, rowHeight);
         place(kIdWebRemove, removeLeft, row2, removeWidth, rowHeight);
 
         // Bottom row.
-        const int bottom = client.bottom - px(18, false);
-        const int createWidth = px(160, true);
+        const int bottom = client.bottom - rowHeight - vgap;
+        const int createWidth = button_width(kIdWebCreate, 160);
+        const int statusLeft = margin + createWidth + px(6, true);
+
         place(kIdWebCreate, margin, bottom, createWidth, rowHeight);
-        place(kIdWebStatus, margin + createWidth + px(6, true), bottom + px(3, false),
-            right - (margin + createWidth + px(6, true)), px(10, false));
+        place(kIdWebStatus, statusLeft, bottom + (rowHeight - labelHeight) / 2,
+            (std::max)(right - statusLeft, 1), labelHeight);
+
+        // The browser fills what is left between the rows.
+        s->browserTop = row2 + rowHeight + vgap;
+        s->browserBottomMargin = client.bottom - (bottom - vgap);
+
+        if (oldFont != nullptr)
+            SelectObject(dc, oldFont);
+        if (dc != nullptr)
+            ReleaseDC(s->dlg, dc);
     }
 
     // Mute / unmute the page's audio (the Mute checkbox).
@@ -472,10 +547,15 @@ namespace
         RECT client = {};
         GetClientRect(s->dlg, &client);
 
+        // The rows above and below were measured by layout_controls (the designed sizes
+        // until it has run).
         RECT units = { 0, kBrowserTop, 0, kBrowserBottomMargin };
         MapDialogRect(s->dlg, &units);
 
-        RECT bounds = { 0, units.top, client.right, client.bottom - units.bottom };
+        const int top = s->browserTop > 0 ? s->browserTop : units.top;
+        const int bottomMargin = s->browserBottomMargin > 0 ? s->browserBottomMargin : units.bottom;
+
+        RECT bounds = { 0, top, client.right, client.bottom - bottomMargin };
         if (bounds.bottom < bounds.top)
             bounds.bottom = bounds.top;
 

@@ -49,9 +49,7 @@ namespace
     constexpr int kIdAllMaxResults = 1614;
     constexpr int kIdAllLabelTo = 1619;
     constexpr int kIdAllLabelKbps = 1620;
-    constexpr int kIdAllShowFilters = 1623;
     constexpr UINT kMsgAllRelayout = WM_APP + 41; // re-lays out the rows after the host resized the pane
-    constexpr int kServicesFiltersHidden = 256;    // bit in the saved directory mask (0 = filters shown)
 
     // Keep the combined result table bounded for responsive rendering.
     constexpr size_t kAllListMax = 32767;
@@ -117,6 +115,7 @@ namespace
         bool sortAscending = true;
 
         int optionTop = 0; // top of the directory row, in pixels (set by the first layout)
+        int statusGap = -1; // from the list's bottom to the status line's top, in pixels (-1: not known)
     };
 
 
@@ -134,9 +133,83 @@ namespace
         }
     }
 
+    // The status line is as tall as its text needs (mostly one line, sometimes two or three),
+    // kept just above the buttons; what it does not need goes to the result list. (The pane
+    // is designed with room for two lines, which with a large font is a wide empty band.)
+    void fit_status_line(HWND dlg)
+    {
+        auto* state = reinterpret_cast<all_state*>(GetWindowLongPtrW(dlg, DWLP_USER));
+        const HWND status = GetDlgItem(dlg, kIdAllStatus);
+        const HWND list = GetDlgItem(dlg, kIdAllList);
+
+        if (state == nullptr || status == nullptr || list == nullptr)
+            return;
+
+        const auto rect_in_dialog = [&](HWND control)
+        {
+            RECT r = {};
+            GetWindowRect(control, &r);
+            MapWindowPoints(nullptr, dlg, reinterpret_cast<POINT*>(&r), 2);
+            return r;
+        };
+
+        const RECT statusRect = rect_in_dialog(status);
+        const RECT listRect = rect_in_dialog(list);
+
+        if (statusRect.bottom <= statusRect.top || listRect.bottom <= listRect.top)
+            return;
+
+        if (state->statusGap < 0)
+            state->statusGap = (std::max)(0, static_cast<int>(statusRect.top - listRect.bottom));
+
+        const HFONT font = reinterpret_cast<HFONT>(SendMessageW(status, WM_GETFONT, 0, 0));
+        const HDC dc = GetDC(dlg);
+        if (dc == nullptr)
+            return;
+
+        const HGDIOBJ oldFont = font != nullptr ? SelectObject(dc, font) : nullptr;
+
+        TEXTMETRICW metrics = {};
+        GetTextMetricsW(dc, &metrics);
+
+        wchar_t text[4096] = {};
+        const int length = GetWindowTextW(status, text, _countof(text));
+
+        RECT calc = { 0, 0, (std::max)(static_cast<int>(statusRect.right - statusRect.left), 1), 0 };
+        if (length > 0)
+            DrawTextW(dc, text, length, &calc, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX);
+
+        if (oldFont != nullptr)
+            SelectObject(dc, oldFont);
+        ReleaseDC(dlg, dc);
+
+        const int lineHeight = (std::max)(static_cast<int>(metrics.tmHeight), 1);
+        const int lines = (std::min)((std::max)((static_cast<int>(calc.bottom) + lineHeight - 1) / lineHeight, 1), 3);
+        const int height = lines * lineHeight + 2;
+
+        // The bottom edge stays (just above the buttons); the top moves.
+        const int top = statusRect.bottom - height;
+        const int listBottom = top - state->statusGap;
+
+        if (top != statusRect.top)
+        {
+            SetWindowPos(status, nullptr, statusRect.left, top,
+                statusRect.right - statusRect.left, height, SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+
+        if (listBottom != listRect.bottom)
+        {
+            SetWindowPos(list, nullptr, listRect.left, listRect.top,
+                listRect.right - listRect.left,
+                (std::max)(listBottom - static_cast<int>(listRect.top), 40),
+                SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+    }
+
     void set_status(HWND dlg, const std::string& text)
     {
         SetDlgItemTextW(dlg, kIdAllStatus, to_wide_safe(text).c_str());
+        fit_status_line(dlg);
     }
 
     std::string trim_ascii(const std::string& text)
@@ -1391,8 +1464,6 @@ namespace
     search_filters read_filters(HWND dlg)
     {
         search_filters f;
-        if (IsDlgButtonChecked(dlg, kIdAllShowFilters) != BST_CHECKED)
-            return f; // hidden filters are not applied
         f.country = split_words(read_item_text(dlg, kIdAllCountry));
         f.genre = split_words(read_item_text(dlg, kIdAllGenre));
         f.minBitrate = read_item_number(dlg, kIdAllBitrateMin);
@@ -1790,18 +1861,16 @@ namespace
 
     // The rows of the pane are laid out here, in pixels, after the user interface's font
     // was applied (it is often wider than the 8 pt Segoe UI the dialog was designed in):
-    //   row 1  search box, the "Show filters" check box, the filters (Country, Genre,
-    //          Bitrate min to max, Max results) and the Search button; the filters are hidden
-    //          when "Show filters" is off (and then not applied); the search box and the
-    //          check box keep their places and sizes either way
+    //   row 1  search box, the filters (Country, Genre, Bitrate min to max, Max results)
+    //          and the Search button
     //   row 2  the directory check boxes
     // and the result list starts below the last row. The filter boxes have no captions of their
     // own: they carry a cue text (Country, Genre, Min, Max, Max results). Country is a
     // drop-down list of countries that also takes free text.
-    // Runs again when the check box is toggled and after the host resized the pane.
+    // Runs again after the host resized the pane.
     void layout_option_rows(HWND dlg)
     {
-        const int checkIds[] = { kIdAllRadio, kIdAllTunein, kIdAllIcecast, kIdAllRcast, kIdAllLive365, kIdAllRadioNet, kIdAllShowFilters };
+        const int checkIds[] = { kIdAllRadio, kIdAllTunein, kIdAllIcecast, kIdAllRcast, kIdAllLive365, kIdAllRadioNet };
         const int filterIds[] = {
             kIdAllCountry, kIdAllGenre, kIdAllBitrateMin, kIdAllLabelTo,
             kIdAllBitrateMax, kIdAllLabelKbps, kIdAllMaxResults };
@@ -1850,8 +1919,6 @@ namespace
             return static_cast<int>(extent.cx);
         };
 
-        const bool showFilters = IsDlgButtonChecked(dlg, kIdAllShowFilters) == BST_CHECKED;
-
         const int average = metrics.tmAveCharWidth;
         const int gap = 9;       // between boxes
         const int tight = 4;     // around "to" and "kbps"
@@ -1860,13 +1927,6 @@ namespace
         const int labelTop = editTop + (editHeight - metrics.tmHeight) / 2;
 
         // Row 1: the filters sit between the search box and the Search button.
-        for (const int id : filterIds)
-        {
-            const HWND control = GetDlgItem(dlg, id);
-            if (control != nullptr)
-                ShowWindow(control, showFilters ? SW_SHOWNA : SW_HIDE);
-        }
-
         const int dropArrow = GetSystemMetrics(SM_CXVSCROLL);
         const int countryWidth = average * 10 + 10 + dropArrow; // a drop-down box
         const int genreWidth = average * 10 + 10;
@@ -1876,24 +1936,17 @@ namespace
         const int maxWidth = average * 11 + 10;
 
         const int glyph = GetSystemMetrics(SM_CXMENUCHECK) + 8; // check mark and its gap
-        const int showFiltersWidth = glyph + textWidth(GetDlgItem(dlg, kIdAllShowFilters));
-
         const int total = countryWidth + gap + genreWidth + gap + bitrateWidth + tight + toWidth +
             tight + bitrateWidth + tight + kbpsWidth + gap + maxWidth;
 
         // Where the filters start (the Country box). Never squeeze the search box below a
-        // usable width. The "Show filters" check box sits between the search box and the
-        // Country box; it and the search box stay put also while the filters are hidden.
+        // usable width. The search box ends where the filters begin.
         const int minSearch = average * 14;
         const int countryX = (std::max)(static_cast<int>(buttonRect.left) - gap - total,
-            static_cast<int>(searchRect.left) + minSearch + gap + showFiltersWidth + gap);
+            static_cast<int>(searchRect.left) + minSearch + gap);
 
-        const int showFiltersX = countryX - gap - showFiltersWidth;
+        const int searchRight = countryX - gap;
 
-        // The search box keeps its width whether the filters are shown or not.
-        const int searchRight = showFiltersX - gap;
-
-        if (showFilters)
         {
             int x = countryX;
 
@@ -1944,19 +1997,11 @@ namespace
             (std::max)(searchRight - static_cast<int>(searchRect.left), 40), editHeight,
             SWP_NOZORDER | SWP_NOACTIVATE);
 
-        // The "Show filters" check box, on row 1 between the search box and the Country box,
-        // centred on the height of the search box.
+        // The directory check boxes' row.
         const int checkTop = state->optionTop;
         const int checkHeight = (std::max)(static_cast<int>(firstRect.bottom - firstRect.top),
             static_cast<int>(metrics.tmHeight) + 2);
         const int boxGap = 14;
-
-        {
-            const HWND box = GetDlgItem(dlg, kIdAllShowFilters);
-            if (box != nullptr)
-                SetWindowPos(box, nullptr, showFiltersX, editTop + (editHeight - checkHeight) / 2,
-                    showFiltersWidth, checkHeight, SWP_NOZORDER | SWP_NOACTIVATE);
-        }
 
         // Row 2: the directory check boxes, where the template put them.
         const int directoryIds[] = { kIdAllRadio, kIdAllTunein, kIdAllIcecast, kIdAllRcast, kIdAllLive365, kIdAllRadioNet };
@@ -1995,6 +2040,8 @@ namespace
                     SWP_NOZORDER | SWP_NOACTIVATE);
             }
         }
+
+        fit_status_line(dlg); // after the host placed the list and the line at their designed size
     }
 
     // ---- window ----------------------------------------------------------------------------
@@ -2017,10 +2064,6 @@ namespace
 
             // Create the ListView after the hooks have been applied.
             create_results_table(dlg);
-
-            // The Show filters box keeps its state from the last time (filters shown by default).
-            CheckDlgButton(dlg, kIdAllShowFilters,
-                (utag_pane_services_load(dlg) & kServicesFiltersHidden) != 0 ? BST_UNCHECKED : BST_CHECKED);
 
             layout_option_rows(dlg); // after the UI font was applied
 
@@ -2115,12 +2158,6 @@ namespace
                 return TRUE;
             }
 
-            if (id == kIdAllShowFilters)
-            {
-                layout_option_rows(dlg);
-                return TRUE;
-            }
-
             if (id == kIdAllSelectAll)
             {
                 ListView_SetItemState(
@@ -2173,6 +2210,12 @@ namespace
             PostMessageW(dlg, kMsgAllRelayout, 0, 0);
             break;
 
+        case WM_SHOWWINDOW:
+            // The host places the controls at their designed size when it shows the pane.
+            if (wp != 0)
+                PostMessageW(dlg, kMsgAllRelayout, 0, 0);
+            break;
+
         case kMsgAllRelayout:
             layout_option_rows(dlg);
             return TRUE;
@@ -2188,9 +2231,6 @@ namespace
                     if (IsDlgButtonChecked(dlg, ids[i]) == BST_CHECKED)
                         services |= 1 << i;
                 }
-
-                if (IsDlgButtonChecked(dlg, kIdAllShowFilters) != BST_CHECKED)
-                    services |= kServicesFiltersHidden;
 
                 utag_pane_services_save(dlg, services);
             }
@@ -2231,14 +2271,6 @@ namespace
             8, 7, 424, 13,
             kIdAllSearch,
             L"");
-
-        // Between the search box and the filters (positions are set by layout_option_rows).
-        t.item(
-            kButton,
-            BS_AUTOCHECKBOX | WS_TABSTOP,
-            310, 7, 60, 10,
-            kIdAllShowFilters,
-            L"Show filters");
 
         // Filters, on the search row (positions and sizes are set by layout_option_rows).
         t.item(kCombo, CBS_DROPDOWN | CBS_AUTOHSCROLL | CBS_NOINTEGRALHEIGHT | WS_VSCROLL | WS_TABSTOP, 200, 7, 50, 100, kIdAllCountry, L"");

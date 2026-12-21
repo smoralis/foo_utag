@@ -35,10 +35,10 @@ namespace
     constexpr int kIdSearchTabs = 1701;
 
     // Layout, in dialog units: 8 margin, 14 tab strip, then the pane (there is no Close button).
-    constexpr int kMargin = 8;
-    constexpr int kTabTop = 6;
+    constexpr int kMargin = 4;      // the window's border around the tabs and the pane
+    constexpr int kTabTop = 4;
     constexpr int kTabHeight = 14;
-    constexpr int kPaneTop = 22;
+    constexpr int kPaneTop = 20;
     constexpr int kWindowWidth = kMargin + kUtagPaneWidth + kMargin;
     constexpr int kWindowHeight = kPaneTop + kUtagPaneHeight + kMargin;
 
@@ -109,6 +109,19 @@ namespace
         int paneBottomGap = 0;  // from the pane area's bottom to the window's bottom
         SIZE minimum = {};      // smallest window size (the size it opens at)
 
+        // The room every pane's design leaves around its controls (left, right and under the
+        // bottom row). The window already has its own border, so a pane's controls go to
+        // the edge of the pane area and the two do not add up to a wide empty frame.
+        struct pane_pad
+        {
+            int left = 0;
+            int right = 0;
+            int bottom = 0;
+        };
+
+        pane_pad pad[pane_count];
+        bool shifted[pane_count] = {}; // the controls that keep their place were moved by the padding
+
         // The layout of each pane, captured when it is created.
         SIZE original[pane_count] = {};
         std::vector<pane_child> children[pane_count];
@@ -126,6 +139,8 @@ namespace
         state.original[index].cx = client.right;
         state.original[index].cy = client.bottom;
         state.children[index].clear();
+        state.pad[index] = search_state::pane_pad();
+        state.shifted[index] = false;
 
         // A pane that lays out its own controls (the Web tab) is left alone.
         if (GetPropW(pane, L"utag_own_layout") != nullptr)
@@ -207,6 +222,33 @@ namespace
 
             state.children[index].push_back(info);
         }
+
+        // The padding of the design: the room left of the leftmost control, right of the
+        // rightmost one and under the lowest one.
+        bool any = false;
+        LONG minLeft = client.right, maxRight = 0, maxBottom = 0;
+
+        for (const pane_child& c : state.children[index])
+        {
+            if (c.rect.right <= c.rect.left || c.rect.bottom <= c.rect.top)
+                continue;
+
+            any = true;
+            minLeft = (std::min)(minLeft, c.rect.left);
+            maxRight = (std::max)(maxRight, c.rect.right);
+            maxBottom = (std::max)(maxBottom, c.rect.bottom);
+        }
+
+        if (any)
+        {
+            state.pad[index].left = (std::max)(0, static_cast<int>(minLeft));
+            state.pad[index].right = (std::max)(0, static_cast<int>(client.right - maxRight));
+            state.pad[index].bottom = (std::max)(0, static_cast<int>(client.bottom - maxBottom));
+        }
+
+        // The attribution line (utag_attribution_place) sits at the same edges.
+        SetPropW(pane, L"utag_pad_right", reinterpret_cast<HANDLE>(static_cast<INT_PTR>(state.pad[index].right)));
+        SetPropW(pane, L"utag_pad_bottom", reinterpret_cast<HANDLE>(static_cast<INT_PTR>(state.pad[index].bottom)));
     }
 
     // Sizes a pane to the current pane area and re-lays out its controls.
@@ -222,12 +264,15 @@ namespace
         SetWindowPos(pane, HWND_TOP, state.paneArea.left, state.paneArea.top, width, height,
             SWP_NOACTIVATE);
 
-        const int dx = width - state.original[index].cx;
-        const int dy = height - state.original[index].cy;
+        // The pane's design padding is taken away: the controls reach the edges of the area.
+        const search_state::pane_pad& pad = state.pad[index];
+
+        const int dx = width - state.original[index].cx + pad.left + pad.right;
+        const int dy = height - state.original[index].cy + pad.bottom;
 
         for (const pane_child& c : state.children[index])
         {
-            int x = c.rect.left;
+            int x = c.rect.left - pad.left;
             int y = c.rect.top;
             int w = c.rect.right - c.rect.left;
             int h = c.rect.bottom - c.rect.top;
@@ -239,7 +284,22 @@ namespace
             case follow::move_bottom:      y += dy; break;
             case follow::move_bottom_grow: y += dy; w += dx; break;
             case follow::move_right:       x += dx; break;
-            case follow::none:             continue;
+            case follow::none:
+            {
+                // Keeps its place (a pane may have moved it), only the padding is taken
+                // away, once.
+                if (!state.shifted[index] && pad.left > 0)
+                {
+                    RECT now = {};
+                    GetWindowRect(c.hwnd, &now);
+                    POINT corner = { now.left, now.top };
+                    ScreenToClient(pane, &corner);
+
+                    SetWindowPos(c.hwnd, nullptr, corner.x - pad.left, corner.y, 0, 0,
+                        SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOSIZE);
+                }
+                continue;
+            }
             }
 
             UINT flags = SWP_NOZORDER | SWP_NOACTIVATE;
@@ -248,6 +308,8 @@ namespace
 
             SetWindowPos(c.hwnd, nullptr, x, y, (std::max)(w, 1), (std::max)(h, 1), flags);
         }
+
+        state.shifted[index] = true;
 
         utag_attribution_place(pane);
     }

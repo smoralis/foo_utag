@@ -316,15 +316,47 @@ void utag_attribution_place(HWND pane)
     RECT client = {};
     GetClientRect(pane, &client);
 
-    // The bottom row's buttons are 14 dialog units high and end 6 units above the
-    // bottom: their centre is 13 units up. The right margin is 8 units.
+    // As designed, the bottom row's buttons are 14 dialog units high and end 6 units above
+    // the bottom: their centre is 13 units up. The right margin is 8 units. A host that takes
+    // that padding away says so ("utag_pad_right", "utag_pad_bottom", in pixels).
     RECT units = { 8, 0, 0, 13 };
     MapDialogRect(pane, &units);
 
+    const int padRight = static_cast<int>(reinterpret_cast<INT_PTR>(GetPropW(pane, L"utag_pad_right")));
+    const int padBottom = static_cast<int>(reinterpret_cast<INT_PTR>(GetPropW(pane, L"utag_pad_bottom")));
+
     const int width = a->size.cx;
     const int height = a->size.cy;
-    const int left = client.right - units.left - width;
-    const int top = client.bottom - units.bottom - height / 2;
+    const int rightMargin = (std::max)(0, static_cast<int>(units.left) - padRight);
+    const int bottomMargin = (std::max)(0, static_cast<int>(units.bottom) - padBottom);
+    const int left = client.right - rightMargin - width;
+
+    // The line is centred on the bottom row of buttons as they are (they are taller with a
+    // large font); the designed place is used when the pane has none.
+    int centre = client.bottom - bottomMargin;
+    int lowest = -1;
+
+    for (HWND child = GetWindow(pane, GW_CHILD); child != nullptr; child = GetWindow(child, GW_HWNDNEXT))
+    {
+        wchar_t cls[16] = {};
+        GetClassNameW(child, cls, _countof(cls));
+
+        if (child == control || !IsWindowVisible(child) || _wcsicmp(cls, L"Button") != 0)
+            continue;
+
+        RECT rect = {};
+        GetWindowRect(child, &rect);
+        MapWindowPoints(nullptr, pane, reinterpret_cast<POINT*>(&rect), 2);
+
+        // The lowest button, in the lower half of the pane.
+        if (rect.top > client.bottom / 2 && rect.bottom > lowest)
+        {
+            lowest = static_cast<int>(rect.bottom);
+            centre = static_cast<int>((rect.top + rect.bottom) / 2);
+        }
+    }
+
+    const int top = centre - height / 2;
 
     // Room: nothing else on this row may reach into the text.
     bool fits = left > 0;
